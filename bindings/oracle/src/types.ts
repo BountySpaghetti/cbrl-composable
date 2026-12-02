@@ -21,7 +21,8 @@ export interface PriceData {
 export const OracleError = {
   1 : { message: "Unauthorized" },
   2 : { message: "AssetNotFound" },
-  3 : { message: "InvalidPrice" }
+  3 : { message: "InvalidPrice" },
+  4 : { message: "TimestampInFuture" }
 }
 
 export interface OracleError {

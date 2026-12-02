@@ -24,7 +24,7 @@ export NODE_USE_ENV_PROXY="${NODE_USE_ENV_PROXY:-1}"
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 deploy_all() {
-  local log
+  local log expect_skipped="${1:-0}"
   log="$(mktemp)"
   npx ctg deploy --network "$NETWORK" --source "$SOURCE" 2>&1 | tee "$log"
   if grep -q "post-deploy wiring failed" "$log"; then
@@ -32,6 +32,11 @@ deploy_all() {
     exit 1
   fi
   grep -q "Wire complete" "$log" || { echo "!! no 'Wire complete' in deploy output" >&2; exit 1; }
+  if [ "$expect_skipped" -gt 0 ]; then
+    local skipped
+    skipped="$(grep -c "\[skipped\]" "$log" || true)"
+    [ "$skipped" -eq "$expect_skipped" ] || { echo "!! expected $expect_skipped skipped contracts, got $skipped" >&2; exit 1; }
+  fi
 }
 
 step "1/6 back up and reset artifacts"
@@ -49,7 +54,7 @@ step "3/6 full deploy #1: four contracts in dependsOn order, then ctg wire"
 deploy_all
 
 step "4/6 full deploy #2: all skipped, wiring replays cleanly"
-deploy_all
+deploy_all 4
 
 step "5/6 ctg status --strict"
 npx ctg status --network "$NETWORK" --strict

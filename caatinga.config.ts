@@ -1,23 +1,20 @@
 import { defineConfig } from "@caatinga/core";
 
-// cBRL: four Soroban contracts, deployed and wired by Caatinga.
+// Deploy order comes from dependsOn: oracle and stable_token, then
+// cdp_vault, then liquidation_pool.
 //
-//   oracle ─┐
-//           ├─> cdp_vault ──> liquidation_pool
-//   stable_token ─┘     ^              │
-//        ^              └──── wire ────┘   (vault must trust the pool)
-//        └────── wire ── cdp_vault         (token must know its minter)
+// Two references point backwards and can't be dependsOn edges: the token
+// needs the vault (its minter) and the vault needs the pool (its only
+// liquidator). The postDeploy hooks below set them after deploy; that's
+// what `ctg wire` runs.
 //
-// The `dependsOn` graph must be acyclic, so the two back-edges are closed
-// after deploy by `postDeploy` hooks (`ctg wire`). Every hook is an
-// overwrite-style setter: Caatinga replays all hooks on every full
-// `ctg deploy`, so a one-shot `initialize` here would fail on run two.
-// One-time setup lives in constructors (`deployArgs`) instead.
+// Caatinga runs every hook again on each full `ctg deploy`, so hooks are
+// setters that can safely run twice. One-time setup goes in constructors.
 
-// The native XLM token contract on testnet (`stellar contract id asset
-// --asset native --network testnet`). Built-in asset contracts can't be
-// Caatinga dependencies, so this is the one ID that is not resolved from
-// artifacts. See docs/caatinga-friction-log.md.
+// Native XLM token contract on testnet, from
+// `stellar contract id asset --asset native --network testnet`. Built-in
+// asset contracts can't be dependencies, so this ID is written by hand
+// (docs/caatinga-friction-log.md, item 8).
 const NATIVE_XLM_TESTNET = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 
 export default defineConfig({
@@ -83,12 +80,10 @@ export default defineConfig({
     bindingsOutput: "./bindings",
   },
 
-  // ---- `ctg wire`: close the cycles, then prove every edge ----
-  // Contract-ID args are written "\\${...}": Caatinga 3.14 resolves the
-  // placeholder to a C... address, then its alias heuristic only recognises
-  // G... addresses and tries to look the C... ID up as a key name, failing
-  // with CAATINGA_ADDRESS_ALIAS_UNRESOLVED. The leading backslash skips that
-  // lookup and is stripped before the call. See docs/caatinga-friction-log.md.
+  // Contract IDs in hook args need a leading backslash in Caatinga 3.14.
+  // Without it, the C... address is treated as a key alias and the hook fails
+  // with CAATINGA_ADDRESS_ALIAS_UNRESOLVED (friction log, item 1). The
+  // backslash is removed before the call.
   postDeploy: [
     // token -> vault: only the vault may mint cBRL
     { contract: "stable_token", method: "set_minter", args: { minter: "\\${contracts.cdp_vault.contractId}" } },

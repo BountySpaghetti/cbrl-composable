@@ -11,7 +11,7 @@
 
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    symbol_short, token::TokenClient, Address, BytesN, Env, Executable, Symbol,
+    panic_with_error, symbol_short, token::TokenClient, Address, BytesN, Env, Executable, Symbol,
 };
 
 pub const CONTRACT_VERSION: u32 = 1;
@@ -19,6 +19,13 @@ pub const COLLATERAL_ASSET: Symbol = symbol_short!("XLM");
 /// Oracle prices and both tokens use 7 decimals.
 pub const PRICE_SCALE: i128 = 10_000_000;
 pub const BPS: i128 = 10_000;
+/// A liquidation takes XLM worth the debt plus this bonus (10%); whatever is
+/// left goes back to the borrower.
+pub const LIQUIDATION_BONUS_BPS: i128 = 1_000;
+
+const DAY_IN_LEDGERS: u32 = 17_280;
+const INSTANCE_TTL: u32 = 30 * DAY_IN_LEDGERS;
+const POSITION_TTL: u32 = 30 * DAY_IN_LEDGERS;
 
 // ---- what the vault needs from its dependencies ----
 
@@ -75,6 +82,7 @@ pub enum VaultError {
     OracleCodeChanged = 7,
     OracleNotWasm = 8,
     ExceedsPosition = 9,
+    InvalidConfig = 10,
 }
 
 #[contractevent]
@@ -99,6 +107,7 @@ pub struct Liquidated {
     pub borrower: Address,
     pub debt_burned: i128,
     pub collateral_seized: i128,
+    pub collateral_returned: i128,
 }
 
 #[contractevent]
@@ -127,7 +136,16 @@ fn store_position(env: &Env, user: &Address, pos: &Position) {
         env.storage().persistent().remove(&key);
     } else {
         env.storage().persistent().set(&key, pos);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, POSITION_TTL - DAY_IN_LEDGERS, POSITION_TTL);
     }
+}
+
+fn bump_instance(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(INSTANCE_TTL - DAY_IN_LEDGERS, INSTANCE_TTL);
 }
 
 /// Checks the pin BEFORE calling the oracle, so code that no longer matches
@@ -172,6 +190,10 @@ impl CdpVault {
         mcr_bps: u32,
         max_price_age: u64,
     ) {
+        // Below 100% + the liquidation bonus, a liquidation could not cover it.
+        if (mcr_bps as i128) < BPS + LIQUIDATION_BONUS_BPS || max_price_age == 0 {
+            panic_with_error!(&env, VaultError::InvalidConfig);
+        }
         let s = env.storage().instance();
         s.set(&DataKey::Admin, &admin);
         s.set(&DataKey::Oracle, &oracle);
@@ -227,6 +249,7 @@ impl CdpVault {
         debt: i128,
     ) -> Result<Position, VaultError> {
         user.require_auth();
+        bump_instance(&env);
         if collateral < 0 || debt < 0 || (collateral == 0 && debt == 0) {
             return Err(VaultError::InvalidAmount);
         }
@@ -260,6 +283,7 @@ impl CdpVault {
         withdraw: i128,
     ) -> Result<Position, VaultError> {
         user.require_auth();
+        bump_instance(&env);
         if repay < 0 || withdraw < 0 || (repay == 0 && withdraw == 0) {
             return Err(VaultError::InvalidAmount);
         }
@@ -292,6 +316,10 @@ impl CdpVault {
     /// passes automatically because the pool is the direct invoker. The
     /// `burn(pool, debt)` below needs the pool's authority two hops deep,
     /// which the pool grants beforehand with `authorize_as_current_contract`.
+    ///
+    /// The pool receives XLM worth the debt plus `LIQUIDATION_BONUS_BPS`
+    /// (or all of it, if there isn't that much); the borrower gets the rest.
+    /// Returns `(debt burned, XLM sent to the pool)`.
     pub fn liquidate(env: Env, borrower: Address) -> Result<(i128, i128), VaultError> {
         let pool: Address = env
             .storage()
@@ -299,25 +327,36 @@ impl CdpVault {
             .get(&DataKey::Pool)
             .ok_or(VaultError::PoolNotSet)?;
         pool.require_auth();
+        bump_instance(&env);
         let pos = load_position(&env, &borrower);
         if pos.debt == 0 {
             return Err(VaultError::NoPosition);
         }
-        if is_healthy(&env, &pos, read_price(&env)?) {
+        let price = read_price(&env)?;
+        if is_healthy(&env, &pos, price) {
             return Err(VaultError::NotLiquidatable);
         }
+        let owed = pos.debt * (BPS + LIQUIDATION_BONUS_BPS) * PRICE_SCALE / (BPS * price);
+        let seized = owed.min(pos.collateral);
+        let returned = pos.collateral - seized;
+
         store_position(&env, &borrower, &Position::default());
         let stable: Address = get(&env, &DataKey::Stable);
         TokenClient::new(&env, &stable).burn(&pool, &pos.debt);
-        let xlm: Address = get(&env, &DataKey::Collateral);
-        TokenClient::new(&env, &xlm).transfer(&env.current_contract_address(), &pool, &pos.collateral);
+        let xlm = TokenClient::new(&env, &get::<Address>(&env, &DataKey::Collateral));
+        let me = env.current_contract_address();
+        xlm.transfer(&me, &pool, &seized);
+        if returned > 0 {
+            xlm.transfer(&me, &borrower, &returned);
+        }
         Liquidated {
             borrower,
             debt_burned: pos.debt,
-            collateral_seized: pos.collateral,
+            collateral_seized: seized,
+            collateral_returned: returned,
         }
         .publish(&env);
-        Ok((pos.debt, pos.collateral))
+        Ok((pos.debt, seized))
     }
 
     // ---- views ----
@@ -335,6 +374,12 @@ impl CdpVault {
         }
         let price = read_price(&env)?;
         Ok(collateral_value(pos.collateral, price) * BPS / pos.debt)
+    }
+
+    /// The current XLM price in BRL (7 decimals), after the pin and staleness
+    /// checks. The pool uses it to value the XLM it holds.
+    pub fn collateral_price(env: Env) -> Result<i128, VaultError> {
+        read_price(&env)
     }
 
     pub fn is_liquidatable(env: Env, user: Address) -> Result<bool, VaultError> {

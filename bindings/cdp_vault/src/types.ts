@@ -66,7 +66,8 @@ export const VaultError = {
   6 : { message: "StalePrice" },
   7 : { message: "OracleCodeChanged" },
   8 : { message: "OracleNotWasm" },
-  9 : { message: "ExceedsPosition" }
+  9 : { message: "ExceedsPosition" },
+  10 : { message: "InvalidConfig" }
 }
 
 export interface VaultError {
@@ -82,6 +83,7 @@ export interface LiquidatedEvent {
     borrower: string;
     debt_burned?: bigint;
     collateral_seized?: bigint;
+    collateral_returned?: bigint;
   };
 }
 

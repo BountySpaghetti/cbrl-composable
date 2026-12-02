@@ -1,16 +1,19 @@
 #![no_std]
-//! liquidation_pool: depositors stake cBRL; anyone can trigger the
+//! liquidation_pool: holders deposit cBRL and anyone can trigger the
 //! liquidation of an under-collateralized vault position. The pool's cBRL is
-//! burned to cancel the bad debt and the seized XLM goes to the pool, so
-//! depositors swap cBRL for discounted XLM. Withdrawals pay out a pro-rata
-//! share of both balances.
+//! burned to cancel the debt and the pool receives XLM worth the debt plus a
+//! 10% bonus. Withdrawals pay out a share of both the cBRL and the XLM.
 //!
-//! The interesting part is authorization. The vault burns cBRL *from the
-//! pool*, but the call path is pool -> vault -> token, so the token's
-//! `pool.require_auth()` is two hops away from the pool. A contract's
-//! automatic authority only covers its direct calls, so `liquidate` grants
-//! exactly one `burn(pool, debt)` with `authorize_as_current_contract`
-//! right before calling the vault.
+//! Accounting uses internal totals (`PoolCbrl`, `PoolXlm`), not token
+//! balances, so tokens sent straight to the pool can't move the share price.
+//! New shares are priced against the whole pool, with its XLM valued at the
+//! vault's (pinned, non-stale) oracle price.
+//!
+//! Authorization: the vault burns cBRL *from the pool*, but the call path is
+//! pool -> vault -> token, so the token's `pool.require_auth()` is two hops
+//! from the pool. A contract is only authorized automatically for calls it
+//! makes itself, so `liquidate` allows exactly one `burn(pool, debt)` with
+//! `authorize_as_current_contract` right before calling the vault.
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
@@ -19,6 +22,11 @@ use soroban_sdk::{
 };
 
 pub const CONTRACT_VERSION: u32 = 1;
+const PRICE_SCALE: i128 = 10_000_000;
+
+const DAY_IN_LEDGERS: u32 = 17_280;
+const INSTANCE_TTL: u32 = 30 * DAY_IN_LEDGERS;
+const SHARES_TTL: u32 = 30 * DAY_IN_LEDGERS;
 
 /// Mirrors `cdp_vault::Position` field for field.
 #[contracttype]
@@ -33,6 +41,7 @@ pub trait VaultInterface {
     fn position(env: Env, user: Address) -> Position;
     fn liquidate(env: Env, borrower: Address) -> (i128, i128);
     fn collateral(env: Env) -> Address;
+    fn collateral_price(env: Env) -> i128;
 }
 
 #[contracttype]
@@ -41,17 +50,22 @@ pub enum DataKey {
     Vault,
     Stable,
     TotalShares,
+    PoolCbrl,
+    PoolXlm,
     Shares(Address),
 }
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
+/// Codes start at 101 so they can't be confused with the vault's errors,
+/// which pass through `liquidate` unchanged.
 pub enum PoolError {
-    InvalidAmount = 1,
-    InsufficientShares = 2,
-    NothingToLiquidate = 3,
-    InsufficientPoolFunds = 4,
+    InvalidAmount = 101,
+    InsufficientShares = 102,
+    NothingToLiquidate = 103,
+    InsufficientPoolFunds = 104,
+    ZeroShares = 105,
 }
 
 #[contractevent]
@@ -86,6 +100,14 @@ fn get<V: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(env: &Env, key: &DataK
     env.storage().instance().get(key).unwrap()
 }
 
+fn read_amount(env: &Env, key: &DataKey) -> i128 {
+    env.storage().instance().get(key).unwrap_or(0)
+}
+
+fn set_amount(env: &Env, key: &DataKey, value: i128) {
+    env.storage().instance().set(key, &value);
+}
+
 fn shares_of(env: &Env, user: &Address) -> i128 {
     env.storage()
         .persistent()
@@ -93,8 +115,22 @@ fn shares_of(env: &Env, user: &Address) -> i128 {
         .unwrap_or(0)
 }
 
-fn total_shares(env: &Env) -> i128 {
-    env.storage().instance().get(&DataKey::TotalShares).unwrap_or(0)
+fn set_shares(env: &Env, user: &Address, shares: i128) {
+    let key = DataKey::Shares(user.clone());
+    if shares == 0 {
+        env.storage().persistent().remove(&key);
+    } else {
+        env.storage().persistent().set(&key, &shares);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, SHARES_TTL - DAY_IN_LEDGERS, SHARES_TTL);
+    }
+}
+
+fn bump_instance(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(INSTANCE_TTL - DAY_IN_LEDGERS, INSTANCE_TTL);
 }
 
 #[contractimpl]
@@ -111,24 +147,35 @@ impl LiquidationPool {
     /// `cbrl.transfer(user -> pool)`.
     pub fn deposit(env: Env, user: Address, amount: i128) -> Result<i128, PoolError> {
         user.require_auth();
+        bump_instance(&env);
         if amount <= 0 {
             return Err(PoolError::InvalidAmount);
         }
-        let stable: Address = get(&env, &DataKey::Stable);
-        let token = TokenClient::new(&env, &stable);
-        let me = env.current_contract_address();
-        let pool_cbrl = token.balance(&me);
-        let total = total_shares(&env);
-        let minted = if total == 0 || pool_cbrl == 0 {
+        let total = read_amount(&env, &DataKey::TotalShares);
+        let pool_cbrl = read_amount(&env, &DataKey::PoolCbrl);
+        let pool_xlm = read_amount(&env, &DataKey::PoolXlm);
+
+        // Pool value in cBRL; XLM is only priced when the pool holds some.
+        let mut value = pool_cbrl;
+        if pool_xlm > 0 {
+            let vault: Address = get(&env, &DataKey::Vault);
+            let price = VaultClient::new(&env, &vault).collateral_price();
+            value += pool_xlm * price / PRICE_SCALE;
+        }
+        let minted = if total == 0 || value == 0 {
             amount
         } else {
-            amount * total / pool_cbrl
+            amount * total / value
         };
-        env.storage()
-            .persistent()
-            .set(&DataKey::Shares(user.clone()), &(shares_of(&env, &user) + minted));
-        env.storage().instance().set(&DataKey::TotalShares, &(total + minted));
-        token.transfer(&user, &me, &amount);
+        if minted == 0 {
+            return Err(PoolError::ZeroShares);
+        }
+
+        set_shares(&env, &user, shares_of(&env, &user) + minted);
+        set_amount(&env, &DataKey::TotalShares, total + minted);
+        set_amount(&env, &DataKey::PoolCbrl, pool_cbrl + amount);
+        let stable: Address = get(&env, &DataKey::Stable);
+        TokenClient::new(&env, &stable).transfer(&user, &env.current_contract_address(), &amount);
         Deposited { user, amount, shares: minted }.publish(&env);
         Ok(minted)
     }
@@ -137,6 +184,7 @@ impl LiquidationPool {
     /// XLM. The pool pays from its own balance, so it needs no extra auth.
     pub fn withdraw(env: Env, user: Address, shares: i128) -> Result<(i128, i128), PoolError> {
         user.require_auth();
+        bump_instance(&env);
         let held = shares_of(&env, &user);
         if shares <= 0 {
             return Err(PoolError::InvalidAmount);
@@ -144,31 +192,34 @@ impl LiquidationPool {
         if shares > held {
             return Err(PoolError::InsufficientShares);
         }
+        let total = read_amount(&env, &DataKey::TotalShares);
+        let pool_cbrl = read_amount(&env, &DataKey::PoolCbrl);
+        let pool_xlm = read_amount(&env, &DataKey::PoolXlm);
+        let cbrl_out = pool_cbrl * shares / total;
+        let xlm_out = pool_xlm * shares / total;
+
+        set_shares(&env, &user, held - shares);
+        set_amount(&env, &DataKey::TotalShares, total - shares);
+        set_amount(&env, &DataKey::PoolCbrl, pool_cbrl - cbrl_out);
+        set_amount(&env, &DataKey::PoolXlm, pool_xlm - xlm_out);
+
         let me = env.current_contract_address();
-        let stable: Address = get(&env, &DataKey::Stable);
-        let vault: Address = get(&env, &DataKey::Vault);
-        let xlm = VaultClient::new(&env, &vault).collateral();
-        let cbrl_token = TokenClient::new(&env, &stable);
-        let xlm_token = TokenClient::new(&env, &xlm);
-        let total = total_shares(&env);
-        let cbrl_out = cbrl_token.balance(&me) * shares / total;
-        let xlm_out = xlm_token.balance(&me) * shares / total;
-        env.storage()
-            .persistent()
-            .set(&DataKey::Shares(user.clone()), &(held - shares));
-        env.storage().instance().set(&DataKey::TotalShares, &(total - shares));
         if cbrl_out > 0 {
-            cbrl_token.transfer(&me, &user, &cbrl_out);
+            let stable: Address = get(&env, &DataKey::Stable);
+            TokenClient::new(&env, &stable).transfer(&me, &user, &cbrl_out);
         }
         if xlm_out > 0 {
-            xlm_token.transfer(&me, &user, &xlm_out);
+            let vault: Address = get(&env, &DataKey::Vault);
+            let xlm = VaultClient::new(&env, &vault).collateral();
+            TokenClient::new(&env, &xlm).transfer(&me, &user, &xlm_out);
         }
         Withdrawn { user, shares, cbrl: cbrl_out, xlm: xlm_out }.publish(&env);
         Ok((cbrl_out, xlm_out))
     }
 
-    /// Permissionless keeper entry point.
+    /// Anyone can call this.
     pub fn liquidate(env: Env, borrower: Address) -> Result<(i128, i128), PoolError> {
+        bump_instance(&env);
         let me = env.current_contract_address();
         let vault: Address = get(&env, &DataKey::Vault);
         let stable: Address = get(&env, &DataKey::Stable);
@@ -178,26 +229,29 @@ impl LiquidationPool {
         if debt == 0 {
             return Err(PoolError::NothingToLiquidate);
         }
-        if TokenClient::new(&env, &stable).balance(&me) < debt {
+        let pool_cbrl = read_amount(&env, &DataKey::PoolCbrl);
+        if pool_cbrl < debt {
             return Err(PoolError::InsufficientPoolFunds);
         }
 
-        // Grant exactly one burn of exactly `debt` from this pool. The grant
-        // covers only the NEXT contract call, so nothing may sit between
-        // this and `vault_client.liquidate`.
+        // Allow exactly one burn of exactly `debt` from this pool. This only
+        // covers the NEXT contract call, so nothing may go between this and
+        // `vault_client.liquidate`.
         env.authorize_as_current_contract(vec![
             &env,
             InvokerContractAuthEntry::Contract(SubContractInvocation {
                 context: ContractContext {
-                    contract: stable.clone(),
+                    contract: stable,
                     fn_name: Symbol::new(&env, "burn"),
-                    args: (me.clone(), debt).into_val(&env),
+                    args: (me, debt).into_val(&env),
                 },
                 sub_invocations: vec![&env],
             }),
         ]);
         let (burned, seized) = vault_client.liquidate(&borrower);
 
+        set_amount(&env, &DataKey::PoolCbrl, pool_cbrl - burned);
+        set_amount(&env, &DataKey::PoolXlm, read_amount(&env, &DataKey::PoolXlm) + seized);
         LiquidationExecuted {
             borrower,
             debt_burned: burned,
@@ -214,7 +268,13 @@ impl LiquidationPool {
     }
 
     pub fn total_shares(env: Env) -> i128 {
-        total_shares(&env)
+        read_amount(&env, &DataKey::TotalShares)
+    }
+
+    /// `(cBRL, XLM)` the pool accounts for. Tokens sent to the pool directly
+    /// are not counted.
+    pub fn reserves(env: Env) -> (i128, i128) {
+        (read_amount(&env, &DataKey::PoolCbrl), read_amount(&env, &DataKey::PoolXlm))
     }
 
     pub fn vault(env: Env) -> Address {

@@ -1,185 +1,190 @@
 # Composability risks
 
-cBRL is four contracts that trust each other in specific, narrow ways. This
-document lists every one of those trust edges, what can go wrong at each,
-what the code does about it, and which test or demo step shows it. Test
-names refer to [`tests/integration/src/lib.rs`](../tests/integration/src/lib.rs).
-Demo steps refer to [`evidence/demo.log`](evidence/demo.log).
+The four contracts trust each other in a few specific ways. This page goes
+through each one: what could go wrong, what the code does about it, and
+which test or demo step covers it. Test names are in
+[`tests/integration/src/lib.rs`](../tests/integration/src/lib.rs); demo steps
+are in [`evidence/demo.log`](evidence/demo.log).
 
-## The trust edges
+## Who trusts whom
 
-| Edge | Who is trusted to do what | How it is enforced | Evidence |
+| Relationship | What is trusted | How it's enforced | Covered by |
 |---|---|---|---|
-| `stable_token` → `cdp_vault` | Only the vault may mint cBRL | `mint` runs `minter.require_auth()`. The minter is set by the admin-only `set_minter` hook. | `only_the_wired_vault_can_mint`, `mint_through_vault_needs_no_vault_signature` |
-| `cdp_vault` → `liquidation_pool` | Only the pool may liquidate | `liquidate` runs `pool.require_auth()` against the stored pool | `vault_liquidate_rejects_anyone_but_the_wired_pool` |
-| `cdp_vault` → `oracle` | The oracle sets the price that decides every borrow and liquidation | Code-hash pin, staleness bound, admin-only `set_oracle` | `pinned_oracle_code_change_halts_vault_until_repinned`, `stale_price_halts_borrowing`, demo B2 |
-| `cdp_vault` → native XLM token | Collateral really moves | Literal native-token ID set in the constructor, never settable afterwards | `borrow_auth_tree_is_vault_call_plus_nested_xlm_transfer_only` |
-| user → `cdp_vault` | The vault moves exactly the user's collateral, once | The user signs one tree: `deposit_and_borrow → xlm.transfer(user, vault, amount)` | `borrow_fails_when_user_signs_root_but_not_nested_transfer` |
-| `liquidation_pool` → `stable_token` (through the vault) | The vault may burn exactly `debt` cBRL from the pool, once | `authorize_as_current_contract` grants one `burn(pool, debt)` with exact args | `liquidation_without_pre_authorized_burn_fails`, `full_liquidation_succeeds_with_no_auth_mocking` |
-| admin → every contract | Wiring, re-pinning and `upgrade` | `admin.require_auth()` on each | `wiring_and_upgrades_are_admin_only` |
+| `stable_token` and `cdp_vault` | Only the vault mints cBRL | `mint` requires the minter's auth; the minter is set by the admin-only `set_minter` hook | `only_the_wired_vault_can_mint`, `mint_through_vault_needs_no_vault_signature` |
+| `cdp_vault` and `liquidation_pool` | Only the pool liquidates | `liquidate` requires the stored pool's auth | `vault_liquidate_rejects_anyone_but_the_wired_pool` |
+| `cdp_vault` and `oracle` | The price decides every borrow and liquidation | Code-hash pin, one-hour staleness limit, admin-only `set_oracle` | `pinned_oracle_code_change_halts_vault_until_repinned`, `stale_price_halts_borrowing`, demo B2 |
+| `liquidation_pool` and `cdp_vault` | The vault's price is used to value the pool's XLM | Same pin and staleness checks, through `collateral_price` | `deposits_after_a_liquidation_pay_for_the_pools_xlm` |
+| `cdp_vault` and native XLM | Collateral really moves | The native token's ID is set in the constructor and can't be changed | `borrow_auth_tree_is_vault_call_plus_nested_xlm_transfer_only` |
+| User and `cdp_vault` | The vault moves exactly the user's collateral, once | The user signs one tree: `deposit_and_borrow`, then `xlm.transfer(user, vault, amount)` | `borrow_fails_when_user_signs_root_but_not_nested_transfer` |
+| `liquidation_pool`, via the vault, and `stable_token` | The vault burns exactly `debt` cBRL from the pool, once | `authorize_as_current_contract` allows one `burn(pool, debt)` | `liquidation_without_pre_authorized_burn_fails`, `full_liquidation_succeeds_with_no_auth_mocking` |
+| Admin and every contract | Wiring, pinning, `upgrade` | Admin `require_auth` on each | `wiring_and_upgrades_are_admin_only` |
 
-## Cross-contract authorization
+## Authorization across contracts
 
-**A contract automatically authorizes only its own direct calls.** When the
-vault calls `stable_token.mint`, the token's `minter.require_auth()` passes
-without any signature, because the vault is the direct invoker. The test
-`mint_through_vault_needs_no_vault_signature` proves this with an exact
-auth tree for the user and no mocking at all for the vault.
+Soroban authorizes a contract automatically for the calls it makes itself.
+When the vault calls `stable_token.mint`, the token's
+`minter.require_auth()` passes with no signature because the vault is the
+caller. `mint_through_vault_needs_no_vault_signature` checks this with an
+exact auth tree for the user and no mocking for the vault.
 
-**Two hops away, that stops working.** In a liquidation the call path is
-`pool → vault → token.burn(pool, debt)`. The token asks for the pool's
-authority, but the pool is not the token's direct invoker. So before
-calling the vault, the pool grants exactly one call with
-`env.authorize_as_current_contract`: `burn` on the cBRL contract, args
-`(pool, debt)`. Three properties keep this grant narrow:
+It doesn't reach further than one call. In a liquidation the path is
+pool → vault → `token.burn(pool, debt)`. The token checks the pool's
+authorization, but the pool didn't call the token. So before calling the
+vault, the pool allows exactly one call with `authorize_as_current_contract`:
+`burn` on the cBRL contract with `(pool, debt)` as arguments.
 
-- **Exact arguments.** The vault cannot burn more than `debt`, or burn from
-  anyone else.
-- **Next call only.** The grant covers only the pool's very next contract
-  call. Nothing may sit between the grant and `vault.liquidate`; the code
-  comment in `liquidation_pool::liquidate` says so.
-- **Proven both ways.** `liquidation_without_pre_authorized_burn_fails`
-  wires in a pool that skips the grant, and the host refuses with
-  "encountered unauthorized call for a contract earlier in the call stack,
-  make sure that you have called `authorize_as_current_contract()`". We
-  also deleted the grant from the real pool, and the liquidation tests
-  failed; restoring it fixed them.
+- The arguments are fixed, so the vault can't burn more than `debt` or
+  burn someone else's tokens.
+- It only covers the pool's next contract call. Nothing may run between it
+  and `vault.liquidate`, and the code comment says so.
+- `liquidation_without_pre_authorized_burn_fails` wires in a pool without
+  that call, and the host rejects it with "encountered unauthorized call
+  for a contract earlier in the call stack, make sure that you have called
+  `authorize_as_current_contract()`". Deleting the call from the real pool
+  makes four tests fail.
 
-**Testing pitfall avoided.** `mock_all_auths_allowing_non_root_auth` would
-have let the broken pool pass. Our suite uses strict `mock_all_auths`
-together with exact `env.auths()` assertions, or `mock_auths` trees, or no
-mocking at all (`env.set_auths(&[])`).
+In the tests we avoid `mock_all_auths_allowing_non_root_auth`, which would
+have let the broken pool through. Auth tests compare the exact `auths()`
+tree, use `mock_auths` with explicit trees, or turn mocking off with
+`env.set_auths(&[])`.
 
-**Residual risk.** The vault holds the minter role, so a bug in the vault
-can mint unlimited cBRL. The same applies to anyone who can upgrade the
-vault. The minter role is as strong as the vault's code and its admin key.
+## Admin power
+
+One admin key controls all four contracts, and it can do a lot:
+
+- `stable_token.set_minter` can point the minter at any address, including
+  the admin itself, which could then mint unlimited cBRL.
+- `cdp_vault.set_oracle` can switch to an oracle the admin controls.
+- `oracle.set_price` is admin-only, so the admin decides the price.
+- Every contract has an `upgrade`, so the admin can replace any code.
+
+That's acceptable for a testnet project, but it means cBRL is only as
+trustworthy as that key. For anything real, `set_minter`, `set_oracle` and
+`upgrade` should go behind a timelock contract and a multisig, so users can
+leave before a change takes effect. Caatinga can't automate multisig or
+delayed admin steps in hooks today (`CAATINGA_MULTI_AUTH_REQUIRED`).
 
 ## Dependency upgrades
 
-Caatinga offers two ways to change a dependency, and they fail in opposite
-ways. We demonstrate both on testnet.
+Caatinga has two ways to change a dependency, and they go wrong in
+opposite directions. The demo runs both on testnet.
 
-### In place: `ctg upgrade oracle` (same contract ID, new code)
+### In-place upgrade (`ctg upgrade oracle`)
 
-What changes: the code behind the oracle's address. What doesn't: the
-address, its storage (prices survive, as
-`in_place_oracle_upgrade_keeps_vault_working` shows), and the dependents'
-references. No constructor runs.
+The oracle's address and storage stay the same; only its code changes
+(`in_place_oracle_upgrade_keeps_vault_working` checks the stored prices
+survive). No constructor runs.
 
-**The risk is that the new code silently changes behaviour** (pricing
-logic, decimals, storage layout) while every dependent keeps calling it.
+The risk is that the new code behaves differently (pricing, decimals,
+storage layout) while the vault keeps calling it as before.
 
-**Mitigation: code pinning.** The vault stores the oracle's WASM hash,
-read on-chain with `pin_current_oracle_code` (via `Address::executable()`).
-Before every price read, it checks that the oracle still runs that code.
-If it doesn't, the vault fails with `OracleCodeChanged` (#7) **before**
-calling the new code. Borrowing and liquidations halt until the admin
-reviews the new code and re-pins. Demo steps B1–B4 do this live on
-testnet; `pinned_oracle_code_change_halts_vault_until_repinned` tests it.
-The same check also catches the oracle's code being changed through a
-shared executable reference (CAP-85, SDK 28+), because `executable()`
-resolves through it.
+The vault pins the oracle's WASM hash. `pin_current_oracle_code` reads it
+with `Address::executable()`. Before every price read the vault compares
+the oracle's current hash with the pin. If they differ, it returns
+`OracleCodeChanged` (#7) without calling the oracle, and borrowing and
+liquidation stop until the admin has looked at the new code and pinned
+it. Demo steps B1 to B4 do this on testnet. The check also catches code
+changed through a shared executable reference (CAP-85, SDK 28+), because
+`executable()` resolves those.
 
-**Operational rule.** `pin_current_oracle_code` is also a `postDeploy`
-hook, so `ctg wire` and every full `ctg deploy` re-pin whatever code is
-live at that moment. Run either only **after** reviewing an oracle
-upgrade. A `${contracts.X.wasmHash}` placeholder would let us declare the
-expected hash in config instead
-([friction log item 6](caatinga-friction-log.md)).
+There's a catch: `pin_current_oracle_code` is also a `postDeploy` hook, and
+`ctg wire` or any full `ctg deploy` runs it again. So after an oracle
+upgrade, don't run either until the new code has been reviewed. A
+`${contracts.X.wasmHash}` placeholder would let the expected hash live in
+the config instead ([friction log, item 6](caatinga-friction-log.md)).
 
-**Not covered:**
-- storage-layout drift between versions (no migration framework);
-- an upgrade that removes the `upgrade` entry point and locks the contract;
-- the vault's own upgrade, which nothing pins.
+Not covered: storage layout changes between versions, an upgrade that
+removes `upgrade` and locks the contract, and upgrades of the vault
+itself, which nothing pins.
 
-### Redeploy: `ctg deploy oracle --upgrade` (new contract ID)
+### Redeploy (`ctg deploy oracle --upgrade`)
 
-**The risk is the opposite: the dependents don't change at all.** The
-vault keeps using the old oracle, which nobody updates any more. Caatinga's
-artifacts and `ctg status` already show the new ID, and nothing flags the
-split. Demo steps C1–C2 show this live.
-[Friction log item 4](caatinga-friction-log.md) has the details.
+Here the vault doesn't change at all. It keeps using the old oracle, which
+nobody updates any more, while the artifacts and `ctg status` already show
+the new one (demo C1 and C2,
+[friction log, item 4](caatinga-friction-log.md)).
 
-**Mitigations:**
-- **`set_oracle` as a wiring hook.** `ctg wire` re-points the vault, and
-  the read check `cdp_vault.oracle contains ${contracts.oracle.contractId}`
-  fails if anyone forgets (demo C3).
-- **`max_price_age` (3600 s).** If the vault keeps reading a dead oracle,
-  its prices go stale within an hour and the vault halts with `StalePrice`
-  (#6) rather than using frozen prices indefinitely
-  (`stale_price_halts_borrowing`).
-- `redeployed_oracle_is_ignored_until_rewired` tests the whole sequence.
-
-### Who can upgrade
-
-Every contract has an admin-gated `upgrade`, and all four admins are the
-same deployer key here. That is acceptable on testnet. For production, put
-`upgrade` and `set_oracle` behind a timelock contract and a multisig, so
-users can exit before a change lands. Caatinga can't automate multisig or
-delayed admin steps in hooks today (`CAATINGA_MULTI_AUTH_REQUIRED`).
-Production protocols range from immutable core contracts (Blend v2 pools,
-Soroswap pairs) to admin-upgradable ones (Phoenix). cBRL is in the
-upgradable group, and this section is the price of that.
+- `set_oracle` is a hook, so `ctg wire` points the vault at the new oracle,
+  and the read check `cdp_vault.oracle contains ${contracts.oracle.contractId}`
+  fails if that step was skipped (demo C3).
+- If the vault does keep reading a dead oracle, its prices are older than
+  `max_price_age` (one hour) and the vault stops with `StalePrice` (#6)
+  instead of using frozen prices.
+- `redeployed_oracle_is_ignored_until_rewired` covers the sequence.
 
 ## Reentrancy
 
-**The Soroban host forbids re-entry.** A call into any contract already on
-the call stack fails with `Error(Context, InvalidAction)` ("Contract
-re-entry is not allowed"), and contracts cannot opt out.
-`reentrant_oracle_is_blocked_by_the_host` proves it with a malicious
-oracle that calls back into the vault mid-borrow. The borrow is refused
-and no position is written.
+The Soroban host doesn't allow calling into a contract that's already on
+the call stack. It fails with `Error(Context, InvalidAction)` and the
+message "Contract re-entry is not allowed", and contracts can't turn this
+off. `reentrant_oracle_is_blocked_by_the_host` uses an oracle that calls
+back into the vault in the middle of a borrow, and checks for that exact
+message. The borrow fails and no position is written.
 
-That does not make ordering irrelevant. The rest of the reentrancy surface,
-and what we do about it:
+The order of operations still matters:
 
-- **Effects before interactions.** The vault writes the new position before
-  it pulls collateral or mints, and clears a liquidated position before it
-  burns and transfers. If the host's rule ever relaxed (it carries a TODO
-  for an opt-in flag), these paths would still be safe.
-- **Stale reads through a third contract.** In a liquidation the pool reads
-  `vault.position(borrower)` and then calls `vault.liquidate(borrower)` in
-  the same transaction. Nothing can change the position between the two
-  calls, because no other code runs in between and re-entry is impossible.
-  The vault also re-reads the position itself and burns only what it read.
-- **`try_` calls.** A failed `try_` sub-call rolls back the callee's
-  writes, not the caller's. No contract here uses `try_` calls, so every
-  failure reverts the whole transaction.
-- **Token callbacks.** cBRL has no transfer hooks. Collateral is fixed to
-  the native XLM token, which runs no user code. A vault that accepted
-  arbitrary tokens would need to treat every `transfer` as a call into
-  untrusted code.
+- The vault writes the new position before it moves collateral or mints,
+  and clears a liquidated position before it burns and pays out. This
+  would stay safe if the host rule ever changed (the host has a TODO about
+  an opt-in flag).
+- In a liquidation the pool reads `vault.position(borrower)`, then calls
+  `vault.liquidate(borrower)` in the same transaction. Nothing can change
+  the position in between. The vault also reads the position again itself
+  and burns what it read.
+- No contract here uses `try_` calls, so any failure reverts the whole
+  transaction. (A failed `try_` call only rolls back the callee.)
+- cBRL has no transfer hooks, and the collateral is always the native XLM
+  token, which runs no contract code. A vault accepting any token would
+  have to treat every `transfer` as untrusted code.
 
-## Wiring windows
+## Between deploy and wire
 
-Between `ctg deploy` and `ctg wire`, the graph exists but is not connected:
+Right after `ctg deploy`, before the hooks run:
 
-- The token has no minter yet, so borrowing fails (`MinterNotSet`).
-- The vault has no pool yet, so liquidation fails (`PoolNotSet`).
+- The token has no minter, so borrowing fails (`MinterNotSet`).
+- The vault has no pool, so liquidation fails (`PoolNotSet`).
 
-Both states fail closed. A full `ctg deploy` runs the wiring in the same
-command, and `clean-deploy.sh` refuses to continue if wiring failed. That
-matters because Caatinga itself exits 0 in that case
-([friction log item 2](caatinga-friction-log.md)).
+Both fail closed. A full `ctg deploy` runs the hooks in the same command,
+and `clean-deploy.sh` stops if they fail, because `ctg deploy` itself
+exits 0 when they do ([friction log, item 2](caatinga-friction-log.md)).
+
+## Error codes across contracts
+
+A contract error from the vault keeps its code when it passes back through
+the pool. The pool's own errors used to start at 1 too, so the vault's
+`NotLiquidatable` (#5) read as the pool's `ZeroShares` (#5) to anything
+decoding the pool's errors. The pool's codes now start at 101.
+
+## Liquidation pool accounting
+
+- The pool tracks its cBRL and XLM in its own storage (`reserves()`). It
+  doesn't use token balances, so sending tokens straight to the pool
+  doesn't change the share price
+  (`donations_do_not_move_the_share_price`).
+- New shares are priced against the whole pool, with its XLM valued at the
+  vault's checked oracle price. A deposit made after a liquidation pays for
+  its share of the XLM the pool already holds
+  (`deposits_after_a_liquidation_pay_for_the_pools_xlm`).
+- A deposit that would get 0 shares is rejected (`ZeroShares`).
+- Divisions round down, which favours the pool.
+- Remaining issue: the pool prices XLM at the oracle price when someone
+  deposits. If that price is wrong or manipulated, the share price is too.
 
 ## Oracle and economic risks
 
-- **One price pusher.** The oracle admin is the only source of prices. A
-  compromised key can push any price inside `(0, MAX_PRICE]` and trigger
-  liquidations. Production would use several feeds, deviation checks, or
-  Reflector (SEP-40).
-- **Whole-position liquidation.** A liquidation burns the whole debt and
-  seizes all collateral. There is no partial liquidation and no explicit
-  bonus: the depositors' gain is the collateral surplus. At 140% that is
-  40% of the debt, as `full_liquidation_succeeds_with_no_auth_mocking`
-  shows.
-- **No interest or fees.** cBRL holds its peg only through
-  over-collateralization and liquidation; there is no stability fee.
-- **Pool share accounting is simplified.** New shares are priced against
-  the pool's cBRL balance only. A deposit made while the pool also holds
-  liquidated XLM therefore receives a share of that XLM. Production would
-  use a product–sum scheme like Liquity's. Integer division rounds in the
-  pool's favour.
-- **Bad debt.** If collateral falls below the debt before anyone
-  liquidates, the pool still burns the full debt and takes a loss. Nothing
-  socialises it further.
+- **One price source.** Only the oracle admin sets prices. A leaked key can
+  push any price up to `MAX_PRICE`, with a timestamp at most 60 seconds
+  ahead of the ledger, and trigger liquidations. A real deployment would
+  use several feeds or Reflector (SEP-40), with deviation checks.
+- **Liquidation.** The pool gets XLM worth the debt plus 10%, and the
+  borrower gets the rest. If the collateral is worth less than that, the
+  pool takes all of it and absorbs the loss. There is no partial
+  liquidation.
+- **No interest or fees.** The peg depends only on over-collateralization
+  and liquidations.
+- **Minimum ratio.** The vault rejects a minimum ratio below 110% (100% plus
+  the bonus) in its constructor; this deployment uses 150%.
+- **Storage TTL.** Contracts extend the TTL of their instance data and of
+  balances, positions, shares and prices whenever they're written, to 30
+  days. An entry that isn't written again within that time is archived and
+  has to be restored before it can be used.

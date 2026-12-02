@@ -21,6 +21,14 @@ pub const CONTRACT_VERSION: u32 = 2;
 /// Prices use 7 decimals, like XLM and cBRL: 10_000_000 = 1.0 BRL.
 pub const DECIMALS: u32 = 7;
 pub const MAX_PRICE: i128 = 1_000_000_000 * 10_000_000;
+/// A price can't claim to be from further in the future than this. Without
+/// it, a future timestamp would never go stale in the vault, and u64::MAX
+/// would block every later update.
+pub const MAX_FUTURE_SKEW: u64 = 60;
+
+const DAY_IN_LEDGERS: u32 = 17_280;
+const INSTANCE_TTL: u32 = 30 * DAY_IN_LEDGERS;
+const PRICE_TTL: u32 = 30 * DAY_IN_LEDGERS;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -50,6 +58,7 @@ pub enum OracleError {
     Unauthorized = 1,
     AssetNotFound = 2,
     InvalidPrice = 3,
+    TimestampInFuture = 4,
 }
 
 #[contract]
@@ -82,6 +91,10 @@ impl Oracle {
         if price <= 0 || price > MAX_PRICE {
             return Err(OracleError::InvalidPrice);
         }
+        if timestamp > env.ledger().timestamp() + MAX_FUTURE_SKEW {
+            return Err(OracleError::TimestampInFuture);
+        }
+        env.storage().instance().extend_ttl(INSTANCE_TTL - DAY_IN_LEDGERS, INSTANCE_TTL);
         let key = DataKey::Price(asset.clone());
         if let Some(existing) = env.storage().persistent().get::<_, PriceData>(&key) {
             if timestamp <= existing.timestamp {
@@ -89,6 +102,7 @@ impl Oracle {
             }
         }
         env.storage().persistent().set(&key, &PriceData { price, timestamp });
+        env.storage().persistent().extend_ttl(&key, PRICE_TTL - DAY_IN_LEDGERS, PRICE_TTL);
         PriceUpdate { asset, price, timestamp }.publish(&env);
         Ok(true)
     }
@@ -119,12 +133,13 @@ impl Oracle {
 #[cfg(test)]
 mod test {
     use super::*;
-    use soroban_sdk::{testutils::Address as _, symbol_short};
+    use soroban_sdk::{testutils::{Address as _, Ledger}, symbol_short};
 
     #[test]
     fn set_price_is_idempotent_on_timestamp() {
         let env = Env::default();
         env.mock_all_auths();
+        env.ledger().set_timestamp(1_000);
         let admin = Address::generate(&env);
         let id = env.register(Oracle, (&admin,));
         let c = OracleClient::new(&env, &id);
@@ -132,6 +147,22 @@ mod test {
         assert!(c.set_price(&admin, &xlm, &20_000_000, &100));
         assert!(!c.set_price(&admin, &xlm, &1, &100));
         assert_eq!(c.get_price(&xlm).price, 20_000_000);
+    }
+
+    #[test]
+    fn rejects_timestamps_from_the_future() {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(1_000);
+        let admin = Address::generate(&env);
+        let id = env.register(Oracle, (&admin,));
+        let c = OracleClient::new(&env, &id);
+        let xlm = symbol_short!("XLM");
+        assert_eq!(
+            c.try_set_price(&admin, &xlm, &1, &u64::MAX),
+            Err(Ok(OracleError::TimestampInFuture))
+        );
+        assert!(c.set_price(&admin, &xlm, &1, &(1_000 + MAX_FUTURE_SKEW)));
     }
 
     #[test]

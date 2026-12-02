@@ -36,6 +36,19 @@ export interface MintEvent {
   { tag: "Allowance"; values: readonly [string, string] };
 
 /**
+ * Event: Approve
+ */
+export interface ApproveEvent {
+  name: "Approve";
+  data: {
+    from: string;
+    spender: string;
+    amount?: bigint;
+    expiration_ledger?: number;
+  };
+}
+
+/**
  * Event: Transfer
  */
 export interface TransferEvent {
@@ -79,5 +92,5 @@ export interface AllowanceValue {
   amount: bigint;
   expiration_ledger: number;
 }
-    export type ContractEvent = BurnEvent | MintEvent | TransferEvent | MinterSetEvent;
+    export type ContractEvent = BurnEvent | MintEvent | ApproveEvent | TransferEvent | MinterSetEvent;
     

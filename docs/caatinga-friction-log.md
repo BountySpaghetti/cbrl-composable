@@ -1,39 +1,39 @@
-# Caatinga friction log (multi-contract deployment and `ctg wire`)
+# Caatinga friction log
 
-Everything below was hit while deploying and wiring this four-contract graph
-on Stellar testnet with `@caatinga/cli` 3.14.0. Each item has a reproduction,
-the output we saw, where in Caatinga it comes from, and a suggested fix. The
-full runs are in [`evidence/clean-deploy.log`](evidence/clean-deploy.log) and
-[`evidence/demo.log`](evidence/demo.log).
+Notes from deploying and wiring the four cBRL contracts on testnet with
+`@caatinga/cli` 3.14.0. For each item: what we did, what we saw, where it
+comes from in Caatinga, and what we'd change. The full runs are in
+[`evidence/clean-deploy.log`](evidence/clean-deploy.log) and
+[`evidence/demo.log`](evidence/demo.log). Items 1, 2 and 7 quote contract IDs
+from our first deployment, where we first hit them; the logs are from the
+final one.
 
 ## What worked well
 
-- **The dependency graph is the right abstraction.** `dependsOn` plus
-  `${contracts.X.contractId}` deployed four contracts in the right order,
-  with constructor arguments resolved from artifacts, on the first attempt.
-  No contract ID was copied by hand except the native XLM token's (item 8).
-- **`postDeployRead` with `expect` turns wiring into something you can
-  check.** Our six read checks verify every edge of the graph after each
-  wire. When we deliberately pointed one at the wrong contract, it failed
-  with a precise message (`Expected contains "CCPT…" but got ""CAZP…""`).
-- **Artifacts history distinguishes the two upgrade kinds.** After the demo
-  the oracle's history records both an `"upgradeType": "in-place"` entry and
-  a `"new-contract"` entry, with WASM hashes and timestamps.
-- **`ctg upgrade` with `--generate`** keeps the contract ID and the bindings
-  fresh in one step.
+- `dependsOn` with `${contracts.X.contractId}` deployed all four contracts
+  in the right order on the first try, with constructor arguments taken
+  from the artifacts. The only contract ID we copied by hand was the
+  native XLM token's (item 8).
+- `postDeployRead` with `expect` lets us check every reference between
+  contracts after wiring. We pointed one check at the wrong contract on
+  purpose and it failed with a clear message:
+  `Expected contains "CCPT…" but got ""CAZP…""`.
+- The artifacts history tells the two kinds of upgrade apart. After the
+  demo the oracle has one `"upgradeType": "in-place"` entry and one
+  `"new-contract"` entry, each with its WASM hash and timestamp.
+- `ctg upgrade --generate` keeps the contract ID and regenerates the
+  bindings in one command.
 
-## 1. Hook arguments that are contract IDs are rejected by Caatinga's own alias check
+## 1. Hooks reject contract IDs as arguments
 
-**Impact: high. It breaks the main use case `postDeploy` hooks exist for.**
-
-ADR 0006 describes hooks as the place for `set_minter`-style wiring between
-contracts. Our first full deploy did exactly that:
+This one breaks the main thing `postDeploy` hooks are for (ADR 0006 gives
+`set_minter` as the example). Our first deploy had:
 
 ```ts
 { contract: "stable_token", method: "set_minter", args: { minter: "${contracts.cdp_vault.contractId}" } }
 ```
 
-Output:
+and printed:
 
 ```text
 ⚠ Deploy succeeded, but post-deploy wiring failed.
@@ -41,171 +41,153 @@ Output:
 ⚠   Hint: expected Address (G...), got identity alias "CAZPJCMJY7Z76R47L5TPQHL3J4MSMTYFRFTRYKIZDOPMBCPO3OWXGLCJ". ...
 ```
 
-**Cause.** The placeholder is resolved first, to a `C…` contract address.
-Then `resolveMethodArgs` runs `looksLikeStellarAlias`, which only exempts
-values matching `STELLAR_ADDRESS_REGEX = ^G…$`. A 56-character `C…` string
-matches `/^[A-Za-z0-9_-]+$/`, so Caatinga runs `stellar keys address <C…>`,
-which fails (`@caatinga/core` `dist/index.js`, `looksLikeStellarAlias` and
-`resolveMethodArgs`). Every hook that passes a contract ID as an `Address`
-argument is affected.
+The placeholder is resolved first, to a `C…` contract address. Then
+`resolveMethodArgs` calls `looksLikeStellarAlias`, which only treats values
+matching `STELLAR_ADDRESS_REGEX` (`^G…$`) as addresses. A 56-character
+`C…` string matches `/^[A-Za-z0-9_-]+$/`, so Caatinga runs
+`stellar keys address C…`, which fails. Any hook that passes a contract ID
+as an `Address` argument hits this.
 
-**Workaround.** Prefix the value with a backslash,
-`"\\${contracts.cdp_vault.contractId}"`. The escape check runs after
-placeholder resolution, strips the backslash and skips the alias lookup.
-That is what [`caatinga.config.ts`](../caatinga.config.ts) does, with a
-comment explaining why.
+Workaround: put a backslash in front, `"\\${contracts.cdp_vault.contractId}"`.
+The escape is checked after placeholder resolution; the backslash is
+removed and the alias lookup is skipped. Our
+[`caatinga.config.ts`](../caatinga.config.ts) does this, with a comment.
 
-**Suggested fix.** Treat strkeys as addresses: `^[GC][A-Z2-7]{55}$` (and
-`M…` muxed accounts). Even better, skip alias resolution entirely for any
-value that came from a `${contracts…}` placeholder.
+Fix: accept strkeys in general (`^[GCM][A-Z2-7]{55}…`), or skip alias
+resolution for values that came from a `${contracts…}` placeholder.
 
-## 2. A failed wiring step still makes `ctg deploy` exit 0
+## 2. `ctg deploy` exits 0 when wiring fails
 
 The deploy in item 1 printed `Deploy succeeded, but post-deploy wiring
-failed.` and exited **0**. We checked the exit code directly by
-reintroducing the item 1 hook and running a full `ctg deploy`: it printed
-`ctg deploy exit code = 0`. In CI, or in any script that chains commands,
-the half-wired graph goes unnoticed. In our case the token would have had
-no minter, so every borrow would revert.
+failed.` and exited 0. We checked this directly by putting the item 1 hook
+back and running a full deploy (`ctg deploy exit code = 0`). In a script or
+in CI the half-wired system goes unnoticed. In our case the token would
+have had no minter and every borrow would revert.
 
-**Workaround.** [`scripts/clean-deploy.sh`](../scripts/clean-deploy.sh)
-greps the output for the failure banner and for `Wire complete`, and exits
-non-zero itself.
+Workaround: [`scripts/clean-deploy.sh`](../scripts/clean-deploy.sh) looks
+for the failure message and for `Wire complete` in the output, and exits 1
+itself.
 
-**Suggested fix.** Exit non-zero when wiring fails, or add `--strict-wire`.
-The contracts did deploy, but the system is not usable.
+Fix: exit non-zero when wiring fails, or add a `--strict-wire` flag.
 
-## 3. A clean project can't deploy until an artifacts file exists, and the error doesn't say what's wrong
+## 3. A fresh project can't deploy without an artifacts file, and the error doesn't say why
 
-On a fresh checkout with no `caatinga.artifacts.json`:
+With no `caatinga.artifacts.json`, `ctg deploy` stops with
+`CAATINGA_ARTIFACT_NOT_FOUND` and suggests `ctg init`, which is for new
+projects. Creating `{"project": "...", "networks": {}}` by hand gives
+`CAATINGA_ARTIFACT_INVALID` with "Fix the JSON shape". The missing field
+is `"version": 2`. We found it in the zod schema
+(`CaatingaArtifactsV2Schema`); the error doesn't pass the zod issues on.
 
-```text
-caatinga.artifacts.json was not found.   Code: CAATINGA_ARTIFACT_NOT_FOUND
-Hint: Run ctg init, or create the artifacts file before deploying ...
-```
+Workaround: `clean-deploy.sh` writes
+`{"version": 2, "project": "cbrl-composable", "networks": {}}` first.
 
-`ctg init` scaffolds a new project, so it is not the answer for an existing
-one. Creating `{"project": "...", "networks": {}}` by hand then gives:
-
-```text
-caatinga.artifacts.json is invalid.      Code: CAATINGA_ARTIFACT_INVALID
-Hint: Fix the JSON shape before running Caatinga commands.
-```
-
-The missing piece is `"version": 2`, which we found by reading the zod
-schema (`CaatingaArtifactsV2Schema`). The error swallows the zod issue
-list that would have said so.
-
-**Workaround.** `clean-deploy.sh` seeds
-`{"version": 2, "project": "cbrl-composable", "networks": {}}`.
-
-**Suggested fix.** Have `ctg deploy` create an empty artifacts file when it
-is missing (it writes the file anyway), and include the zod issue paths in
+Fix: create the file when it's missing, and include the zod issue paths in
 `CAATINGA_ARTIFACT_INVALID`.
 
-## 4. Redeploying a dependency leaves its dependents on the old contract, on-chain and in the artifacts
+## 4. Redeploying a dependency leaves the contracts that use it on the old one
 
-This is step C of [`evidence/demo.log`](evidence/demo.log).
-`ORACLE_V2=1 npx ctg deploy oracle --upgrade` gave the oracle a new ID.
-Afterwards:
+Step C of the demo. After `ORACLE_V2=1 npx ctg deploy oracle --upgrade`:
 
-| Where | Oracle ID it holds |
+| Where | Oracle ID |
 |---|---|
-| `caatinga.artifacts.json` → `oracle.contractId` | **new** (`CD3EL…`) |
-| `cdp_vault.oracle()` on-chain | **old** (`CBHJK…`) |
-| `caatinga.artifacts.json` → `cdp_vault.resolvedDeployArgs.oracle` | **old** |
-| `ctg status --strict` | all four rows `✓ fresh`, exit 0 |
+| `caatinga.artifacts.json`, `oracle.contractId` | new (`CBG5S…`) |
+| `cdp_vault.oracle()` on-chain | old (`CA4WO…`) |
+| `caatinga.artifacts.json`, `cdp_vault.resolvedDeployArgs.oracle` | old |
+| `ctg status --strict` | all rows fresh, exit 0 |
 
-A single-contract deploy doesn't run the wiring hooks, so nothing tells you
-the graph is now split. The vault keeps pricing from an oracle nobody
-updates. Only our own `max_price_age` check eventually halts it.
+Deploying a single contract doesn't run the hooks, and nothing reports
+that the vault is still on the old oracle. It keeps reading prices that
+nobody updates; only our `max_price_age` check stops it after an hour.
 
-**Workaround.** Model every dependency the dependent stores as an overwrite
-setter in `postDeploy` (`cdp_vault.set_oracle`), then run `ctg wire` after
-any redeploy. Our `postDeployRead` check
-`cdp_vault.oracle contains ${contracts.oracle.contractId}` catches the split
-as soon as wire runs.
+Workaround: every address a contract stores gets a setter hook
+(`cdp_vault.set_oracle`), and we run `ctg wire` after any redeploy. The
+read check `cdp_vault.oracle contains ${contracts.oracle.contractId}`
+fails if we forget.
 
-**Suggested fix.** After a single-contract redeploy, list the dependents
-whose `resolvedDeployArgs` reference the old ID, and offer to run `ctg wire`
-(or do it by default). Recording the superseded ID in the dependents'
-artifacts would help too.
+Fix: after a single-contract redeploy, list the contracts whose
+`resolvedDeployArgs` still hold the old ID and offer to run `ctg wire`.
 
-## 5. `ctg status` is green while the deployed graph is broken
+## 5. `ctg status` says everything is fine while the deployment is broken
 
-`ctg status` reads only local files. In our demo it printed four `✓ fresh`
-rows and exited 0 in two states where the system was not working:
+`ctg status` only reads local files. In the demo it showed four fresh rows
+and exited 0 twice while the system wasn't working:
 
-- **B3.** After `ctg upgrade oracle`, the vault refused every operation with
-  `Error(Contract, #7)` because the oracle's code no longer matched its pin.
-- **C2.** After `ctg deploy oracle --upgrade`, the vault still pointed at
-  the old oracle (item 4).
+- B3: after `ctg upgrade oracle` the vault refused every call with
+  `Error(Contract, #7)`, because the oracle's code no longer matched the
+  pin.
+- C2: after `ctg deploy oracle --upgrade` the vault was still on the old
+  oracle (item 4).
 
-The bounty asks for "consistent `ctg status` output", and status will
-always look consistent, because it cannot see the chain.
+So "consistent `ctg status` output" is easy to get, but it only shows that
+the local files agree with each other.
 
-**Suggested fix.** Add `ctg status --check` (or `--network-check`) that
-runs the configured `postDeployRead` hooks as read-only simulations and
-shows a WIRED column. The data is already in the config; status just
-doesn't use it. Until then, `ctg wire` (which re-runs the read checks) and
-`ctg smoke` are the real consistency checks. Our scripts run both.
+Fix: a `ctg status --check` option that runs the `postDeployRead` hooks as
+simulations and adds a WIRED column. The config already has everything it
+needs. Until then, `ctg wire` (which reruns the read checks) and
+`ctg smoke` are the checks that mean something, and our scripts run both.
 
-## 6. No `wasmHash` placeholder, and replayed hooks re-approve safety-critical state
+## 6. No `wasmHash` placeholder, and rerunning hooks re-approves the pin
 
-To pin the oracle's code, the vault needs the oracle's WASM hash. Caatinga
-has only `${contracts.X.contractId}` and `${source.address}`, so a hook
-can't pass the hash in. We read it on-chain instead:
-`cdp_vault.pin_current_oracle_code()` calls `oracle.executable()` and
-stores the hash, so the hook needs no arguments.
+To pin the oracle's code the vault needs its WASM hash, but the only
+placeholders are `${contracts.X.contractId}` and `${source.address}`. We
+read the hash on-chain instead: `cdp_vault.pin_current_oracle_code()`
+calls `oracle.executable()`, so the hook doesn't need an argument.
 
-The side effect: `pin_current_oracle_code` is a `postDeploy` hook, and
-**every** full `ctg deploy` replays every hook. So any full deploy, or any
-`ctg wire`, silently re-approves whatever code the oracle runs at that
-moment. That is fine for a fresh deploy and for the redeploy in item 4.
-But it means "re-pin after review" is only as strong as the habit of never
-running `ctg wire` before reviewing.
-[`composability-risks.md`](composability-risks.md#dependency-upgrades)
-covers the operational rule we follow.
+The catch is that `pin_current_oracle_code` is a hook, and every full
+`ctg deploy` and every `ctg wire` runs it again. Whatever code the oracle
+has at that moment gets pinned. That's what we want after a fresh deploy
+or the redeploy in item 4. After an in-place upgrade, though, the pin is
+only as good as the rule "review the new code before running `ctg wire`"
+([composability-risks.md](composability-risks.md#in-place-upgrade-ctg-upgrade-oracle)).
 
-**Suggested fix.** Add a `${contracts.X.wasmHash}` placeholder, so a pin
-can be stated declaratively in the config and reviewed in code review.
-Also add per-hook `once: true` (recorded in artifacts) for hooks that
-should not replay.
+Fix: a `${contracts.X.wasmHash}` placeholder, so the expected hash can be
+written in the config and reviewed with it. A per-hook `once: true`
+option, recorded in the artifacts, would also help.
 
-## 7. Read hooks return addresses with extra quotes, so exact `expect` can never match a contract ID
+## 7. Read hooks return quoted addresses
 
-`stable_token.minter` returns `""CAZP…""` (JSON-quoted by the Stellar CLI,
-then quoted again in the message). An exact `expect:
-"${contracts.cdp_vault.contractId}"` therefore never matches. We use
-`{ matcher: "contains", value: … }` for every address check.
+`stable_token.minter` comes back as `""CAZP…""`: the Stellar CLI prints the
+address as a JSON string, and the message quotes it again. An exact
+`expect: "${contracts.cdp_vault.contractId}"` can never match, so all our
+address checks use `{ matcher: "contains", value: … }`.
 
-**Suggested fix.** Parse the CLI's JSON output before matching, or add an
-`addressEquals` matcher.
+Fix: parse the CLI's JSON before matching, or add an `addressEquals`
+matcher.
 
-## 8. The native XLM token contract can't be a dependency, so its ID is the one hand-copied value
+## 8. The native XLM token can't be a dependency
 
-`cdp_vault` needs the native XLM token contract as its collateral token.
-Built-in asset contracts can't be listed in `dependsOn` or resolved through
-artifacts, so the config carries a literal `CDLZFC3S…` from `stellar
-contract id asset --asset native --network testnet`. It is correct on
-testnet but wrong on any other network.
+`cdp_vault` takes the native XLM token contract as collateral. Built-in
+asset contracts can't go in `dependsOn` or come from the artifacts, so the
+config has the testnet ID `CDLZFC3S…` as a literal, from
+`stellar contract id asset --asset native --network testnet`. It's wrong on
+any other network.
 
-**Suggested fix.** Add a placeholder such as `${assets.native.contractId}`
-(and `${assets.CODE:ISSUER.contractId}`), resolved per network. That would
-make built-in assets first-class in the graph.
+Fix: something like `${assets.native.contractId}`, resolved per network.
 
-## 9. Smaller items
+## 9. Generating bindings edits `package.json` but not the lockfile
 
-- **`buildFeatures` is ignored when `buildRoot` is set.** That is
-  documented with a warning, but it means `ctg build` can't produce the v2
-  oracle. We rely on `ctg upgrade oracle` doing a single-contract build,
-  which does apply `buildFeatures` (`ORACLE_V2=1` in the config).
-- **`ctg doctor` reports `soroban-sdk (not found)`** for every contract,
-  because they inherit it with `soroban-sdk = { workspace = true }`. Doctor
-  should read the workspace's `[workspace.dependencies]`.
-- **Numbers and short symbols in `ctg invoke` arguments still need a
-  backslash** (`'\XLM'`, `'\10000000000'`) or they are looked up as key
-  aliases. This was also in our two earlier submissions' friction logs.
-- **`@stellar/stellar-sdk` 17.4.0 triggers
-  `STELLAR_SDK_UNTESTED_VERSION`** on every bindings run (last tested:
-  16.0.1). The output was correct for our contracts.
+During deploy, bindings generation added `"buffer": "^6.0.3"` to our
+`package.json` (`@caatinga/cli`, "backs the Buffer polyfill in the
+bindings"). The lockfile wasn't updated, so the first CI run failed at
+`npm ci` with `Missing: buffer@6.0.3 from lock file`. Running
+`npm install --package-lock-only` fixed it.
+
+Fix: update the lockfile in the same step, or ask before changing
+`package.json`.
+
+## 10. Smaller things
+
+- `buildFeatures` is ignored when `buildRoot` is set (Caatinga warns about
+  it). So `ctg build` can't build the v2 oracle; we rely on `ctg upgrade
+  oracle` building that one contract on its own, which does use
+  `buildFeatures`.
+- `ctg doctor` prints `soroban-sdk (not found)` for each contract, because
+  they use `soroban-sdk = { workspace = true }`. It should read
+  `[workspace.dependencies]`.
+- Numbers and short symbols passed to `ctg invoke` still need a backslash
+  (`'\XLM'`, `'\10000000000'`), or they're looked up as key names. Same as
+  in our two earlier entries.
+- `@stellar/stellar-sdk` 17.4.0 triggers `STELLAR_SDK_UNTESTED_VERSION` on
+  every bindings run (last tested: 16.0.1). The generated bindings were
+  fine.

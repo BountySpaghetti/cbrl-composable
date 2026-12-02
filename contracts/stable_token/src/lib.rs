@@ -14,6 +14,10 @@ use soroban_sdk::{
 
 pub const CONTRACT_VERSION: u32 = 1;
 
+const DAY_IN_LEDGERS: u32 = 17_280;
+const INSTANCE_TTL: u32 = 30 * DAY_IN_LEDGERS;
+const BALANCE_TTL: u32 = 30 * DAY_IN_LEDGERS;
+
 #[contracttype]
 pub enum DataKey {
     Admin,
@@ -68,6 +72,16 @@ pub struct Transfer {
 }
 
 #[contractevent]
+pub struct Approve {
+    #[topic]
+    pub from: Address,
+    #[topic]
+    pub spender: Address,
+    pub amount: i128,
+    pub expiration_ledger: u32,
+}
+
+#[contractevent]
 pub struct MinterSet {
     pub minter: Address,
 }
@@ -89,9 +103,17 @@ fn balance_of(env: &Env, who: &Address) -> i128 {
 }
 
 fn set_balance(env: &Env, who: &Address, amount: i128) {
+    let key = DataKey::Balance(who.clone());
+    env.storage().persistent().set(&key, &amount);
     env.storage()
         .persistent()
-        .set(&DataKey::Balance(who.clone()), &amount);
+        .extend_ttl(&key, BALANCE_TTL - DAY_IN_LEDGERS, BALANCE_TTL);
+}
+
+fn bump_instance(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(INSTANCE_TTL - DAY_IN_LEDGERS, INSTANCE_TTL);
 }
 
 fn debit(env: &Env, who: &Address, amount: i128) {
@@ -107,6 +129,7 @@ fn credit(env: &Env, who: &Address, amount: i128) {
 }
 
 fn supply(env: &Env) -> i128 {
+    bump_instance(env);
     env.storage().instance().get(&DataKey::TotalSupply).unwrap_or(0)
 }
 
@@ -146,6 +169,7 @@ impl StableToken {
     pub fn set_minter(env: Env, minter: Address) {
         Self::admin(env.clone()).require_auth();
         env.storage().instance().set(&DataKey::Minter, &minter);
+        bump_instance(&env);
         MinterSet { minter }.publish(&env);
     }
 
@@ -188,6 +212,7 @@ impl StableToken {
     pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
         check_nonnegative(&env, amount);
         from.require_auth();
+        bump_instance(&env);
         debit(&env, &from, amount);
         credit(&env, &to, amount);
         Transfer { from, to, amount }.publish(&env);
@@ -196,6 +221,7 @@ impl StableToken {
     pub fn transfer_from(env: Env, spender: Address, from: Address, to: Address, amount: i128) {
         check_nonnegative(&env, amount);
         spender.require_auth();
+        bump_instance(&env);
         spend_allowance(&env, &from, &spender, amount);
         debit(&env, &from, amount);
         credit(&env, &to, amount);
@@ -208,7 +234,7 @@ impl StableToken {
         if amount > 0 && expiration_ledger < env.ledger().sequence() {
             panic_with_error!(&env, TokenError::InvalidExpiration);
         }
-        let key = DataKey::Allowance(from, spender);
+        let key = DataKey::Allowance(from.clone(), spender.clone());
         env.storage()
             .temporary()
             .set(&key, &AllowanceValue { amount, expiration_ledger });
@@ -216,6 +242,7 @@ impl StableToken {
             let live_for = expiration_ledger - env.ledger().sequence();
             env.storage().temporary().extend_ttl(&key, live_for, live_for);
         }
+        Approve { from, spender, amount, expiration_ledger }.publish(&env);
     }
 
     pub fn allowance(env: Env, from: Address, spender: Address) -> i128 {

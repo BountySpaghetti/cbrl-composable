@@ -287,7 +287,10 @@ fn only_the_wired_vault_can_mint() {
             sub_invokes: &[],
         },
     }]);
-    assert!(w.stable.try_mint(&attacker, &UNIT).is_err());
+    assert_eq!(
+        w.stable.try_mint(&attacker, &UNIT).unwrap_err().unwrap_err(),
+        auth_error().into()
+    );
     assert_eq!(w.stable.total_supply(), 0);
 }
 
@@ -375,21 +378,86 @@ fn full_liquidation_succeeds_with_no_auth_mocking() {
     let supply_before = w.stable.total_supply();
     w.set_price(14 * UNIT / 10); // 1000 XLM now worth 1400 BRL: 140% < 150%
 
+    let alice_xlm_before = w.xlm_balance(&alice);
     w.env.set_auths(&[]);
     let (burned, seized) = w.pool.liquidate(&alice);
 
-    assert_eq!((burned, seized), (1_000 * UNIT, 1_000 * UNIT));
-    assert!(w.env.auths().is_empty(), "no address signature was used");
+    // Debt 1000 cBRL + 10% bonus = 1100 BRL of XLM at 1.40 = 785.7142857 XLM.
+    let expected_seized = 1_000 * UNIT * 11_000 * UNIT / (10_000 * (14 * UNIT / 10));
+    assert_eq!((burned, seized), (1_000 * UNIT, expected_seized));
     assert_eq!(w.vault.position(&alice), Position::default());
     assert_eq!(w.stable.total_supply(), supply_before - 1_000 * UNIT);
-    assert_eq!(w.stable.balance(&w.pool.address), 1_000 * UNIT);
-    assert_eq!(w.xlm_balance(&w.pool.address), 1_000 * UNIT);
+    assert_eq!(w.pool.reserves(), (1_000 * UNIT, expected_seized));
+    assert_eq!(w.xlm_balance(&w.pool.address), expected_seized);
+    // The rest of Alice's collateral comes back to her.
+    assert_eq!(w.xlm_balance(&alice), alice_xlm_before + 1_000 * UNIT - expected_seized);
 
-    // Bob, the only depositor, exits with 1000 cBRL + 1000 XLM (worth 1400 BRL)
-    // for the 2000 cBRL he staked: the liquidation gain.
+    // Bob, the only depositor, exits with 1000 cBRL + the seized XLM
+    // (worth 1100 BRL) for the 2000 cBRL he deposited.
     w.env.mock_all_auths();
     let shares = w.pool.shares(&bob);
-    assert_eq!(w.pool.withdraw(&bob, &shares), (1_000 * UNIT, 1_000 * UNIT));
+    assert_eq!(w.pool.withdraw(&bob, &shares), (1_000 * UNIT, expected_seized));
+}
+
+/// Sending cBRL straight to the pool must not change the share price: the
+/// classic first-depositor / donation attack.
+#[test]
+fn donations_do_not_move_the_share_price() {
+    let w = World::new(false);
+    let attacker = w.funded_user(10_000 * UNIT);
+    let victim = w.funded_user(10_000 * UNIT);
+    w.vault.deposit_and_borrow(&attacker, &(5_000 * UNIT), &(2_000 * UNIT));
+    w.vault.deposit_and_borrow(&victim, &(5_000 * UNIT), &(2_000 * UNIT));
+
+    w.pool.deposit(&attacker, &1); // 1 share for 1 stroop
+    w.stable.transfer(&attacker, &w.pool.address, &(1_000 * UNIT)); // donation
+    let victim_shares = w.pool.deposit(&victim, &(999 * UNIT));
+
+    assert_eq!(victim_shares, 999 * UNIT, "priced on accounted cBRL, not the balance");
+    assert_eq!(w.pool.reserves(), (999 * UNIT + 1, 0));
+}
+
+/// A deposit made after a liquidation pays for its share of the pool's XLM.
+#[test]
+fn deposits_after_a_liquidation_pay_for_the_pools_xlm() {
+    let w = World::new(false);
+    let (alice, bob) = w.with_positions();
+    w.set_price(14 * UNIT / 10);
+    w.pool.liquidate(&alice);
+    // Pool: 1000 cBRL + 785.71 XLM (worth 1100 BRL) = 2100 BRL for 2000 shares.
+    let (cbrl, xlm) = w.pool.reserves();
+    let value = cbrl + xlm * (14 * UNIT / 10) / UNIT;
+
+    let carol = w.funded_user(10_000 * UNIT);
+    w.vault.deposit_and_borrow(&carol, &(5_000 * UNIT), &(1_000 * UNIT));
+    let carol_shares = w.pool.deposit(&carol, &(1_000 * UNIT));
+    assert_eq!(carol_shares, 1_000 * UNIT * w.pool.shares(&bob) / value);
+    assert!(carol_shares < 1_000 * UNIT, "a 1:1 mint would take part of Bob's gain");
+
+    // Carol can't immediately withdraw more value than she put in.
+    let (c_out, x_out) = w.pool.withdraw(&carol, &carol_shares);
+    assert!(c_out + x_out * (14 * UNIT / 10) / UNIT <= 1_000 * UNIT);
+}
+
+#[test]
+fn deposit_that_would_mint_zero_shares_is_rejected() {
+    let w = World::new(false);
+    let (alice, bob) = w.with_positions();
+    w.set_price(14 * UNIT / 10);
+    w.pool.liquidate(&alice);
+    let _ = bob;
+    // 2000 shares now stand for ~2100 BRL, so 1 stroop buys 0 shares.
+    let dust = w.funded_user(10_000 * UNIT);
+    w.vault.deposit_and_borrow(&dust, &(5_000 * UNIT), &UNIT);
+    assert_eq!(w.pool.try_deposit(&dust, &1), Err(Ok(PoolError::ZeroShares)));
+}
+
+#[test]
+#[should_panic]
+fn vault_rejects_a_minimum_ratio_below_one_hundred_and_ten_percent() {
+    let env = Env::default();
+    let a = Address::generate(&env);
+    env.register(CdpVault, (a.clone(), a.clone(), a.clone(), a, 10_500u32, 3_600u64));
 }
 
 #[test]
@@ -434,16 +502,22 @@ fn wiring_and_upgrades_are_admin_only() {
     assert!(w.vault.try_set_oracle(&attacker).is_err());
     mock(&w.vault.address, "pin_current_oracle_code", ().into_val(&w.env));
     assert!(w.vault.try_pin_current_oracle_code().is_err());
-    let fake = soroban_sdk::BytesN::from_array(&w.env, &[7; 32]);
+    // A real uploaded WASM, so the admin's upgrade would succeed: only the
+    // missing authorization makes these fail.
+    let fake = w.env.deployer().upload_contract_wasm(ORACLE_V2_WASM);
     for c in [&w.oracle.address, &w.stable.address, &w.vault.address, &w.pool.address] {
         mock(c, "upgrade", (fake.clone(),).into_val(&w.env));
-        let r = match c {
+        let failed = match c {
             c if *c == w.oracle.address => w.oracle.try_upgrade(&fake).is_err(),
             c if *c == w.stable.address => w.stable.try_upgrade(&fake).is_err(),
             c if *c == w.vault.address => w.vault.try_upgrade(&fake).is_err(),
             _ => w.pool.try_upgrade(&fake).is_err(),
         };
-        assert!(r, "non-admin upgrade must fail");
+        assert!(failed, "non-admin upgrade must fail");
+        assert!(
+            diagnostics(&w.env).contains("Unauthorized function call for address"),
+            "and it fails on the admin check, not on the WASM"
+        );
     }
 
     assert_eq!(w.stable.minter(), w.vault.address);
@@ -501,7 +575,11 @@ fn reentrant_oracle_is_blocked_by_the_host() {
         .try_deposit_and_borrow(&alice, &(1_000 * UNIT), &UNIT)
         .unwrap_err()
         .unwrap_err();
-    assert_eq!(err, Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction).into());
+    assert_eq!(err, nested_call_failed().into());
+    assert!(
+        diagnostics(&w.env).contains("Contract re-entry is not allowed"),
+        "fails because of the re-entry guard, not some other trap"
+    );
     assert_eq!(w.vault.position(&alice), Position::default());
 }
 

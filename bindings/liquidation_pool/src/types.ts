@@ -8,6 +8,8 @@
   { tag: "Vault"; values: void } |
   { tag: "Stable"; values: void } |
   { tag: "TotalShares"; values: void } |
+  { tag: "PoolCbrl"; values: void } |
+  { tag: "PoolXlm"; values: void } |
   { tag: "Shares"; values: readonly [string] };
 
 /**
@@ -19,13 +21,15 @@ export interface Position {
 }
 
 /**
- * Error Enum: PoolError
+ * Codes start at 101 so they can't be confused with the vault's errors,
+ * which pass through `liquidate` unchanged.
  */
 export const PoolError = {
-  1 : { message: "InvalidAmount" },
-  2 : { message: "InsufficientShares" },
-  3 : { message: "NothingToLiquidate" },
-  4 : { message: "InsufficientPoolFunds" }
+  101 : { message: "InvalidAmount" },
+  102 : { message: "InsufficientShares" },
+  103 : { message: "NothingToLiquidate" },
+  104 : { message: "InsufficientPoolFunds" },
+  105 : { message: "ZeroShares" }
 }
 
 export interface PoolError {

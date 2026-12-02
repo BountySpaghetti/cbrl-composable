@@ -43,8 +43,22 @@ expect_fail() {
   if out="$(call "$@")"; then echo "$out"; echo "!! expected a failure" >&2; exit 1; fi
   echo "$out" | grep -E "Error\(|HostError" || echo "$out"
 }
-price() { call oracle.set_price "$ADMIN" -- --caller "$ADMIN" --asset '\XLM' --price "\\$1" --timestamp "\\$(date +%s)"; sleep 1; }
+# set_price returns false (and changes nothing) if the timestamp isn't newer
+# than the stored one, so check that the push was applied.
+price() {
+  sleep 1
+  local out
+  out="$(call oracle.set_price "$ADMIN" -- --caller "$ADMIN" --asset '\XLM' --price "\\$1" --timestamp "\\$(date +%s)")"
+  echo "$out"
+  grep -q "true" <<<"$out" || { echo "!! price push was not applied" >&2; exit 1; }
+}
 oracle_id() { node -e "console.log(require('./caatinga.artifacts.json').networks['$NETWORK'].contracts.oracle.contractId)"; }
+
+version_out="$(call oracle.version "$ADMIN" --)"
+if ! grep -q "^ℹ 1$" <<<"$version_out"; then
+  echo "!! the oracle is not at version 1: run ./scripts/clean-deploy.sh first" >&2
+  exit 1
+fi
 
 # amounts use 7 decimals: 10000000000 = 1000.0
 step "A1. oracle: 1 XLM = 2.00 BRL"
@@ -63,9 +77,10 @@ price 14000000
 call cdp_vault.collateral_ratio_bps "$ADMIN" -- --user "$ALICE"
 call cdp_vault.is_liquidatable "$ADMIN" -- --user "$ALICE"
 
-step "A5. a keeper liquidates Alice: pool burns 1000 cBRL, receives 1000 XLM"
+step "A5. a keeper liquidates Alice: pool burns 1000 cBRL, takes 1100 BRL of XLM, the rest goes back to Alice"
 call liquidation_pool.liquidate "$ADMIN" -- --borrower "$ALICE"
 call cdp_vault.position "$ADMIN" -- --user "$ALICE"
+call liquidation_pool.reserves "$ADMIN" --
 call stable_token.total_supply "$ADMIN" --
 
 step "B1. in-place upgrade: ctg upgrade oracle (same contract ID, v2 code)"
