@@ -1,0 +1,143 @@
+{
+  "project": "cbrl-composable",
+  "networks": {
+    "testnet": {
+      "contracts": {
+        "oracle": {
+          "contractId": "CD3ELULPQT4A3N4ZM4ZPCBOJTQIFSZ4K7UEVNHH7VIE2ZAGIU3IZOVIY",
+          "wasmHash": "f8133a530eab92ae9ced356138c65f0a6079829757a8d6fc4cf4c4b7d5be73c5",
+          "deployedAt": "2026-11-29T20:54:26.787Z",
+          "sourcePath": "./contracts/oracle",
+          "wasmPath": "./target/wasm32v1-none/release/oracle.wasm",
+          "dependencies": [],
+          "resolvedDeployArgs": {
+            "admin": "GAHZAFRGOK5DBVAF32MVGTFO5PC6FXCDQSZYQ47HZQUBQEBSNDQPOQWY"
+          },
+          "history": [
+            {
+              "contractId": "CBHJKHWQF2746E53N6RJAVDZI66LT2MS5W3ZZAXGUN7N4HW3BITUGCJ3",
+              "wasmHash": "d651bb21c3977fb90c039ccaf4fbc71a6266844d6749e64bf47fb677b4ab81b6",
+              "deployedAt": "2026-11-29T20:51:36.958Z",
+              "supersededAt": "2026-11-29T20:53:51.664Z",
+              "reason": "upgrade",
+              "upgradeType": "in-place",
+              "metadata": {
+                "rustcVersion": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+                "caatingaVersion": "3.14.0",
+                "network": "testnet",
+                "timestamp": "2026-11-29T20:51:36.957Z",
+                "checksum": "d651bb21c3977fb90c039ccaf4fbc71a6266844d6749e64bf47fb677b4ab81b6"
+              }
+            },
+            {
+              "contractId": "CBHJKHWQF2746E53N6RJAVDZI66LT2MS5W3ZZAXGUN7N4HW3BITUGCJ3",
+              "wasmHash": "f8133a530eab92ae9ced356138c65f0a6079829757a8d6fc4cf4c4b7d5be73c5",
+              "deployedAt": "2026-11-29T20:53:51.662Z",
+              "supersededAt": "2026-11-29T20:54:26.787Z",
+              "reason": "upgrade",
+              "upgradeType": "new-contract",
+              "metadata": {
+                "rustcVersion": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+                "caatingaVersion": "3.14.0",
+                "network": "testnet",
+                "timestamp": "2026-11-29T20:53:51.662Z",
+                "checksum": "f8133a530eab92ae9ced356138c65f0a6079829757a8d6fc4cf4c4b7d5be73c5"
+              }
+            }
+          ],
+          "upgradeStrategy": "redeploy",
+          "metadata": {
+            "rustcVersion": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+            "caatingaVersion": "3.14.0",
+            "network": "testnet",
+            "timestamp": "2026-11-29T20:54:26.785Z",
+            "checksum": "f8133a530eab92ae9ced356138c65f0a6079829757a8d6fc4cf4c4b7d5be73c5"
+          }
+        },
+        "stable_token": {
+          "contractId": "CBCZIDAFOO5RQ2B3A6JXQXIUTHJ23ZVZBYIC36JUDKELDGJ7EKIS3EYL",
+          "wasmHash": "74f0717a79e1a65889a29a489b77767877aaecc33c1894fa54c6b227b93fb21c",
+          "deployedAt": "2026-11-29T20:51:42.287Z",
+          "sourcePath": "./contracts/stable_token",
+          "wasmPath": "./target/wasm32v1-none/release/stable_token.wasm",
+          "dependencies": [],
+          "resolvedDeployArgs": {
+            "admin": "GAHZAFRGOK5DBVAF32MVGTFO5PC6FXCDQSZYQ47HZQUBQEBSNDQPOQWY",
+            "decimal": 7,
+            "name": "Caatinga Real",
+            "symbol": "cBRL"
+          },
+          "metadata": {
+            "rustcVersion": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+            "caatingaVersion": "3.14.0",
+            "network": "testnet",
+            "timestamp": "2026-11-29T20:51:42.285Z",
+            "checksum": "74f0717a79e1a65889a29a489b77767877aaecc33c1894fa54c6b227b93fb21c"
+          }
+        },
+        "cdp_vault": {
+          "contractId": "CBVWMNNXCSU3FZGOIR6QMJJBBDMV6DPV3MEH2INJTL7SGF4DSZYLUAAX",
+          "wasmHash": "ed5a6e33be868253b5f29d0a8f3e395aaae12d0ed69347acb97a9a079b73a64f",
+          "deployedAt": "2026-11-29T20:51:45.949Z",
+          "sourcePath": "./contracts/cdp_vault",
+          "wasmPath": "./target/wasm32v1-none/release/cdp_vault.wasm",
+          "dependencies": [
+            "oracle",
+            "stable_token"
+          ],
+          "resolvedDeployArgs": {
+            "admin": "GAHZAFRGOK5DBVAF32MVGTFO5PC6FXCDQSZYQ47HZQUBQEBSNDQPOQWY",
+            "oracle": "CBHJKHWQF2746E53N6RJAVDZI66LT2MS5W3ZZAXGUN7N4HW3BITUGCJ3",
+            "stable": "CBCZIDAFOO5RQ2B3A6JXQXIUTHJ23ZVZBYIC36JUDKELDGJ7EKIS3EYL",
+            "collateral": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+            "mcr_bps": 15000,
+            "max_price_age": 3600
+          },
+          "metadata": {
+            "rustcVersion": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+            "caatingaVersion": "3.14.0",
+            "network": "testnet",
+            "timestamp": "2026-11-29T20:51:45.948Z",
+            "checksum": "ed5a6e33be868253b5f29d0a8f3e395aaae12d0ed69347acb97a9a079b73a64f"
+          }
+        },
+        "liquidation_pool": {
+          "contractId": "CA4BRQU3X5LRSQCRGOD6UQDOR3ZDI4KHWD2GZJZPYLV6C2TUWE2TJZMD",
+          "wasmHash": "03e8cc4e9ff30c014a94fca92c9b4e964d0c8e6f89ee2ae7d1472d5f32c82ceb",
+          "deployedAt": "2026-11-29T20:51:50.977Z",
+          "sourcePath": "./contracts/liquidation_pool",
+          "wasmPath": "./target/wasm32v1-none/release/liquidation_pool.wasm",
+          "dependencies": [
+            "cdp_vault",
+            "stable_token"
+          ],
+          "resolvedDeployArgs": {
+            "admin": "GAHZAFRGOK5DBVAF32MVGTFO5PC6FXCDQSZYQ47HZQUBQEBSNDQPOQWY",
+            "vault": "CBVWMNNXCSU3FZGOIR6QMJJBBDMV6DPV3MEH2INJTL7SGF4DSZYLUAAX",
+            "stable": "CBCZIDAFOO5RQ2B3A6JXQXIUTHJ23ZVZBYIC36JUDKELDGJ7EKIS3EYL"
+          },
+          "metadata": {
+            "rustcVersion": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+            "caatingaVersion": "3.14.0",
+            "network": "testnet",
+            "timestamp": "2026-11-29T20:51:50.975Z",
+            "checksum": "03e8cc4e9ff30c014a94fca92c9b4e964d0c8e6f89ee2ae7d1472d5f32c82ceb"
+          }
+        }
+      },
+      "dependencyGraph": {
+        "oracle": [],
+        "stable_token": [],
+        "cdp_vault": [
+          "oracle",
+          "stable_token"
+        ],
+        "liquidation_pool": [
+          "cdp_vault",
+          "stable_token"
+        ]
+      }
+    }
+  },
+  "version": 2
+}

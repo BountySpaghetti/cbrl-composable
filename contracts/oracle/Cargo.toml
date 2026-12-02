@@ -1,0 +1,20 @@
+[package]
+name = "oracle"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+# cdylib = the deployed WASM; rlib lets the integration-test crate link the
+# real contracts natively for cross-contract tests (no effect on the WASM).
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[features]
+v2 = []
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

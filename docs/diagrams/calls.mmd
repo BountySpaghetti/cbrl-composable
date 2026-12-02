@@ -1,0 +1,23 @@
+flowchart TB
+    user(["User"])
+    keeper(["Keeper (anyone)"])
+
+    vault["cdp_vault<br/>XLM in, cBRL out"]
+    pool["liquidation_pool<br/>stakes cBRL"]
+
+    oracle["oracle<br/>XLM/BRL price"]
+    token["stable_token<br/>cBRL"]
+    xlm[("native XLM")]
+
+    user -->|"deposit_and_borrow"| vault
+    user -->|"deposit (stake)"| pool
+    keeper -->|"liquidate"| pool
+    pool -->|"liquidate (pool-only)"| vault
+    vault -->|"get_price (code-pinned)"| oracle
+    vault -->|"mint / burn"| token
+    vault -->|"move collateral"| xlm
+
+    classDef c fill:#eef6ff,stroke:#3b82f6,color:#111;
+    classDef a fill:#f3f4f6,stroke:#6b7280,color:#111;
+    class oracle,token,vault,pool c;
+    class user,keeper,xlm a;

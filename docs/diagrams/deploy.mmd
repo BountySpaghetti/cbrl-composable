@@ -1,0 +1,17 @@
+flowchart LR
+    oracle["oracle"]
+    token["stable_token<br/>(cBRL)"]
+    vault["cdp_vault"]
+    pool["liquidation_pool"]
+
+    oracle -->|"dependsOn"| vault
+    token -->|"dependsOn"| vault
+    vault -->|"dependsOn"| pool
+    token -->|"dependsOn"| pool
+
+    vault -. "ctg wire: set_minter" .-> token
+    pool -. "ctg wire: set_liquidation_pool" .-> vault
+
+    classDef c fill:#eef6ff,stroke:#3b82f6,color:#111;
+    class oracle,token,vault,pool c;
+    linkStyle 4,5 stroke:#f59e0b,stroke-width:2px;

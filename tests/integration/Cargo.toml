@@ -1,0 +1,15 @@
+[package]
+name = "integration"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+oracle = { path = "../../contracts/oracle" }
+stable_token = { path = "../../contracts/stable_token" }
+cdp_vault = { path = "../../contracts/cdp_vault" }
+liquidation_pool = { path = "../../contracts/liquidation_pool" }

@@ -1,0 +1,30 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+      - name: build WASM (v1 + v2 oracle) and run all tests
+        run: make test
+
+  caatinga:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      # Offline consistency check of the committed config, artifacts and
+      # bindings: every contract deployed, bindings fresh, deps as configured.
+      - name: ctg status --strict
+        run: npx ctg status --network testnet --strict

@@ -1,0 +1,20 @@
+sequenceDiagram
+    autonumber
+    actor K as Keeper
+    participant P as liquidation_pool
+    participant V as cdp_vault
+    participant O as oracle
+    participant T as stable_token (cBRL)
+    participant X as native XLM
+    K->>P: liquidate(borrower)
+    P->>V: position(borrower)
+    V-->>P: debt
+    Note over P: authorize_as_current_contract([T.burn(pool, debt)])<br/>covers the NEXT call only
+    P->>V: liquidate(borrower)
+    Note over V: pool.require_auth() passes:<br/>pool is the direct invoker
+    V->>O: get_price(XLM) after code-pin + staleness check
+    O-->>V: price
+    V->>T: burn(pool, debt)
+    Note over T: pool.require_auth() is two hops away:<br/>satisfied by the pre-authorization
+    V->>X: transfer(vault to pool, collateral)
+    V-->>P: (debt, collateral)

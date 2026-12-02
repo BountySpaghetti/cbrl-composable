@@ -1,0 +1,22 @@
+{
+  "name": "cbrl-composable",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "make build",
+    "test": "make test",
+    "deploy": "ctg deploy --network testnet --source ${CAATINGA_SOURCE:-cbrl-admin}",
+    "wire": "ctg wire --network testnet --source ${CAATINGA_SOURCE:-cbrl-admin}",
+    "status": "ctg status --network testnet --strict",
+    "clean-deploy": "./scripts/clean-deploy.sh",
+    "demo": "./scripts/demo.sh"
+  },
+  "devDependencies": {
+    "@caatinga/cli": "3.14.0",
+    "@caatinga/core": "3.14.0"
+  },
+  "dependencies": {
+    "buffer": "^6.0.3"
+  }
+}
