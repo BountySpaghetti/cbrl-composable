@@ -3,3 +3,4 @@ node_modules
 .caatinga
 *.log
 caatinga.artifacts.*.bak.json
+!docs/evidence/*.log

@@ -1,0 +1,253 @@
+
+== 0. fresh testnet users: cbrl-alice-103054, cbrl-bob-103054
+✅ Key saved with alias cbrl-alice-103054 in "/root/.config/stellar/identity/cbrl-alice-103054.toml"
+cbrl-alice-103054 = GDU5PWYGCSDU5GZ6P2LMLPTSTYAHI3XS62SPWADVCBJZVP4E6A6ZPUV4 (funded)
+✅ Key saved with alias cbrl-bob-103054 in "/root/.config/stellar/identity/cbrl-bob-103054.toml"
+cbrl-bob-103054 = GAY2FBHOMHCQWMTKGBNY5TTOMENYUY2PADA2AG5BRBXTVIOHG3I4G6PV (funded)
+
+== A1. oracle: 1 XLM = 2.00 BRL
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: oracle
+ℹ Method: set_price
+
+ℹ true
+
+== A2. Alice locks 1000 XLM, borrows 1000 cBRL (one signature)
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: cdp_vault
+ℹ Method: deposit_and_borrow
+
+ℹ {"collateral":"10000000000","debt":"10000000000"}
+
+== A3. Bob borrows 2000 cBRL and stakes it in the liquidation pool
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: cdp_vault
+ℹ Method: deposit_and_borrow
+
+ℹ {"collateral":"50000000000","debt":"20000000000"}
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: liquidation_pool
+ℹ Method: deposit
+
+ℹ "20000000000"
+
+== A4. XLM falls to 1.40 BRL: Alice drops from 200% to 140% (< 150%)
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: cdp_vault
+ℹ Method: collateral_ratio_bps
+
+ℹ "20000"
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: oracle
+ℹ Method: set_price
+
+ℹ true
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: cdp_vault
+ℹ Method: collateral_ratio_bps
+
+ℹ "14000"
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: cdp_vault
+ℹ Method: is_liquidatable
+
+ℹ true
+
+== A5. a keeper liquidates Alice: pool burns 1000 cBRL, takes 1100 BRL of XLM, the rest goes back to Alice
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: liquidation_pool
+ℹ Method: liquidate
+
+ℹ ["10000000000","7857142857"]
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: cdp_vault
+ℹ Method: position
+
+ℹ {"collateral":"0","debt":"0"}
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: liquidation_pool
+ℹ Method: reserves
+
+ℹ ["10000000000","7857142857"]
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: stable_token
+ℹ Method: total_supply
+
+ℹ "20000000000"
+
+== B1. in-place upgrade: ctg upgrade oracle (same contract ID, v2 code)
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: cdp_vault
+ℹ Method: pinned_oracle_hash
+
+ℹ "cb7119039ef2145cc30b2f33e65340390b8940b2651868ca19844c97d795fc9f"
+ℹ Network: testnet (flag)
+✔ Upgrade complete
+ℹ Contract: oracle
+ℹ Contract ID: CA4WOEVFHJ3OLIRTJMYKCR2GB4CERGME5ABJMUKBWSZ36SIDIDHNFKKA
+ℹ WASM hash: 36d6b4283c08794639e6352c3e1091a47d7b353163e73e8c75b7168261b76c58
+ℹ Artifacts updated: /home/user/cbrl-composable/caatinga.artifacts.json
+Warning: @stellar/stellar-sdk 17.4.0 is newer than the last-tested 16.0.1; binding output may differ.
+  Pin @stellar/stellar-sdk to the last-tested version in package.json, or update Caatinga fixtures after validating generate output.
+
+✔ Bindings generated
+ℹ   oracle → ./bindings/oracle
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: oracle
+ℹ Method: version
+
+ℹ 2
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: oracle
+ℹ Method: set_price
+
+ℹ true
+
+== B2. the vault refuses the unreviewed oracle code: Error(Contract, #7) OracleCodeChanged
+  Hint: ❌ error: transaction simulation failed: HostError: Error(Contract, #7)
+
+== B3. ctg status cannot see this (it never queries the chain)
+✔ Project: cbrl-composable
+
+ℹ Network: testnet (flag)
+ℹ CONTRACT          CONTRACT ID  WASM HASH  DEPLOYED  BINDINGS  DEPS
+ℹ ────────────────  ───────────  ─────────  ────────  ────────  ───────────────────────
+ℹ oracle            CA4WO…FKKA   36d6b428   ✓         fresh     —
+ℹ stable_token      CC74V…R4PB   d55987df   ✓         fresh     —
+ℹ cdp_vault         CB4RX…X6TW   b38f7009   ✓         fresh     oracle, stable_token
+ℹ liquidation_pool  CAMAO…FA3W   28abad54   ✓         fresh     cdp_vault, stable_token
+
+== B4. admin reviews v2 and re-pins; borrowing resumes
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: cdp_vault
+ℹ Method: pin_current_oracle_code
+
+ℹ "36d6b4283c08794639e6352c3e1091a47d7b353163e73e8c75b7168261b76c58"
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: cdp_vault
+ℹ Method: deposit_and_borrow
+
+ℹ {"collateral":"1000000000","debt":"100000000"}
+
+== C1. redeploy upgrade: ctg deploy oracle --upgrade (NEW contract ID)
+ℹ Network: testnet (flag)
+✔ Deploy complete
+
+ℹ [deployed] oracle
+ℹ   Contract ID: CBG5SM7TF5JFLUKXHPE6DW3QTZULJSRJPWIZ46RUXPYIEKF2K35TVWW4
+ℹ Artifacts updated: caatinga.artifacts.json
+Warning: @stellar/stellar-sdk 17.4.0 is newer than the last-tested 16.0.1; binding output may differ.
+  Pin @stellar/stellar-sdk to the last-tested version in package.json, or update Caatinga fixtures after validating generate output.
+
+✔ Bindings generated
+ℹ   oracle → ./bindings/oracle
+
+ℹ Next:
+ℹ   npm run dev
+artifacts say oracle = CBG5SM7TF5JFLUKXHPE6DW3QTZULJSRJPWIZ46RUXPYIEKF2K35TVWW4
+
+== C2. the vault still reads the OLD oracle, and ctg status is still green
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: cdp_vault
+ℹ Method: oracle
+
+ℹ "CA4WOEVFHJ3OLIRTJMYKCR2GB4CERGME5ABJMUKBWSZ36SIDIDHNFKKA"
+✔ Project: cbrl-composable
+
+ℹ Network: testnet (flag)
+ℹ CONTRACT          CONTRACT ID  WASM HASH  DEPLOYED  BINDINGS  DEPS
+ℹ ────────────────  ───────────  ─────────  ────────  ────────  ───────────────────────
+ℹ oracle            CBG5S…VWW4   36d6b428   ✓         fresh     —
+ℹ stable_token      CC74V…R4PB   d55987df   ✓         fresh     —
+ℹ cdp_vault         CB4RX…X6TW   b38f7009   ✓         fresh     oracle, stable_token
+ℹ liquidation_pool  CAMAO…FA3W   28abad54   ✓         fresh     cdp_vault, stable_token
+
+== C3. ctg wire re-points the vault (set_oracle + re-pin) and re-checks every edge
+ℹ Network: testnet (flag)
+✔ Wire complete
+ℹ   stable_token.set_minter
+ℹ   cdp_vault.set_liquidation_pool
+ℹ   cdp_vault.set_oracle
+ℹ   cdp_vault.pin_current_oracle_code
+ℹ   stable_token.minter
+ℹ   cdp_vault.liquidation_pool
+ℹ   cdp_vault.oracle
+ℹ   cdp_vault.stable
+ℹ   liquidation_pool.vault
+ℹ   liquidation_pool.stable
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: cdp_vault
+ℹ Method: oracle
+
+ℹ "CBG5SM7TF5JFLUKXHPE6DW3QTZULJSRJPWIZ46RUXPYIEKF2K35TVWW4"
+
+== C4. the new oracle is live: seed a price, borrow through the re-wired graph
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: oracle
+ℹ Method: set_price
+
+ℹ true
+ℹ Network: testnet (flag)
+✔ Invoke complete
+
+ℹ Contract: cdp_vault
+ℹ Method: deposit_and_borrow
+
+ℹ {"collateral":"51000000000","debt":"20100000000"}
+
+== final: ctg status --strict and ctg smoke
+✔ Project: cbrl-composable
+
+ℹ Network: testnet (flag)
+ℹ CONTRACT          CONTRACT ID  WASM HASH  DEPLOYED  BINDINGS  DEPS
+ℹ ────────────────  ───────────  ─────────  ────────  ────────  ───────────────────────
+ℹ oracle            CBG5S…VWW4   36d6b428   ✓         fresh     —
+ℹ stable_token      CC74V…R4PB   d55987df   ✓         fresh     —
+ℹ cdp_vault         CB4RX…X6TW   b38f7009   ✓         fresh     oracle, stable_token
+ℹ liquidation_pool  CAMAO…FA3W   28abad54   ✓         fresh     cdp_vault, stable_token
+ℹ Network: testnet (flag)
+✔ oracle.version
+✔ stable_token.symbol
+✔ cdp_vault.mcr_bps
+✔ liquidation_pool.total_shares
+✔ Smoke passed (4 reads)

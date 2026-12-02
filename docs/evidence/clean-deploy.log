@@ -1,0 +1,146 @@
+
+== 1/6 back up and reset artifacts
+previous artifacts -> caatinga.artifacts.20261130-102930.bak.json
+
+== 2/6 ctg build
+✔ Workspace built: /home/user/cbrl-composable
+ℹ   oracle: ./target/wasm32v1-none/release/oracle.wasm
+ℹ   stable_token: ./target/wasm32v1-none/release/stable_token.wasm
+ℹ   cdp_vault: ./target/wasm32v1-none/release/cdp_vault.wasm
+ℹ   liquidation_pool: ./target/wasm32v1-none/release/liquidation_pool.wasm
+⚠ 
+⚠ Next: npx ctg deploy oracle --network testnet --source <identity>
+⚠ Next: npx ctg deploy stable_token --network testnet --source <identity>
+⚠ Next: npx ctg deploy cdp_vault --network testnet --source <identity>
+⚠ Next: npx ctg deploy liquidation_pool --network testnet --source <identity>
+⚠ The frontend needs contractId in caatinga.artifacts.json; build alone is not enough.
+
+== 3/6 full deploy #1: four contracts in dependsOn order, then ctg wire
+ℹ Network: testnet (flag)
+✔ Deploy complete
+
+ℹ [deployed] oracle
+ℹ   Contract ID: CA4WOEVFHJ3OLIRTJMYKCR2GB4CERGME5ABJMUKBWSZ36SIDIDHNFKKA
+ℹ [deployed] stable_token
+ℹ   Contract ID: CC74V6UWR42UI362J2FRSVX76O6NVZXEWSKJ5X4PMRK7MLBGASZGR4PB
+ℹ [deployed] cdp_vault
+ℹ   Contract ID: CB4RXOOG22LQQV6RAELZDLX5KFM6JRRF62CXHJ5G255J245GCWKHX6TW
+ℹ [deployed] liquidation_pool
+ℹ   Contract ID: CAMAOAJIWZJ5NI7L3AR6EPX5HHHQ6TQUL3HBWQCUPPCJ3NPF252HFA3W
+ℹ Artifacts updated: caatinga.artifacts.json
+
+✔ Wire complete
+ℹ   stable_token.set_minter
+ℹ   cdp_vault.set_liquidation_pool
+ℹ   cdp_vault.set_oracle
+ℹ   cdp_vault.pin_current_oracle_code
+ℹ   stable_token.minter
+ℹ   cdp_vault.liquidation_pool
+ℹ   cdp_vault.oracle
+ℹ   cdp_vault.stable
+ℹ   liquidation_pool.vault
+ℹ   liquidation_pool.stable
+Warning: @stellar/stellar-sdk 17.4.0 is newer than the last-tested 16.0.1; binding output may differ.
+  Pin @stellar/stellar-sdk to the last-tested version in package.json, or update Caatinga fixtures after validating generate output.
+Warning: @stellar/stellar-sdk 17.4.0 is newer than the last-tested 16.0.1; binding output may differ.
+  Pin @stellar/stellar-sdk to the last-tested version in package.json, or update Caatinga fixtures after validating generate output.
+Warning: @stellar/stellar-sdk 17.4.0 is newer than the last-tested 16.0.1; binding output may differ.
+  Pin @stellar/stellar-sdk to the last-tested version in package.json, or update Caatinga fixtures after validating generate output.
+Warning: @stellar/stellar-sdk 17.4.0 is newer than the last-tested 16.0.1; binding output may differ.
+  Pin @stellar/stellar-sdk to the last-tested version in package.json, or update Caatinga fixtures after validating generate output.
+
+✔ Bindings generated
+ℹ   oracle → ./bindings/oracle
+ℹ   stable_token → ./bindings/stable_token
+ℹ   cdp_vault → ./bindings/cdp_vault
+ℹ   liquidation_pool → ./bindings/liquidation_pool
+
+ℹ Next:
+ℹ   npm run dev
+
+== 4/6 full deploy #2: all skipped, wiring replays cleanly
+ℹ Network: testnet (flag)
+✔ Deploy complete
+
+ℹ [skipped] oracle — already deployed on testnet
+ℹ   Contract ID: CA4WOEVFHJ3OLIRTJMYKCR2GB4CERGME5ABJMUKBWSZ36SIDIDHNFKKA
+ℹ [skipped] stable_token — already deployed on testnet
+ℹ   Contract ID: CC74V6UWR42UI362J2FRSVX76O6NVZXEWSKJ5X4PMRK7MLBGASZGR4PB
+ℹ [skipped] cdp_vault — already deployed on testnet
+ℹ   Contract ID: CB4RXOOG22LQQV6RAELZDLX5KFM6JRRF62CXHJ5G255J245GCWKHX6TW
+ℹ [skipped] liquidation_pool — already deployed on testnet
+ℹ   Contract ID: CAMAOAJIWZJ5NI7L3AR6EPX5HHHQ6TQUL3HBWQCUPPCJ3NPF252HFA3W
+ℹ Artifacts updated: caatinga.artifacts.json
+
+✔ Wire complete
+ℹ   stable_token.set_minter
+ℹ   cdp_vault.set_liquidation_pool
+ℹ   cdp_vault.set_oracle
+ℹ   cdp_vault.pin_current_oracle_code
+ℹ   stable_token.minter
+ℹ   cdp_vault.liquidation_pool
+ℹ   cdp_vault.oracle
+ℹ   cdp_vault.stable
+ℹ   liquidation_pool.vault
+ℹ   liquidation_pool.stable
+
+== 5/6 ctg status --strict
+✔ Project: cbrl-composable
+
+ℹ Network: testnet (flag)
+ℹ CONTRACT          CONTRACT ID  WASM HASH  DEPLOYED  BINDINGS  DEPS
+ℹ ────────────────  ───────────  ─────────  ────────  ────────  ───────────────────────
+ℹ oracle            CA4WO…FKKA   cb711903   ✓         fresh     —
+ℹ stable_token      CC74V…R4PB   d55987df   ✓         fresh     —
+ℹ cdp_vault         CB4RX…X6TW   b38f7009   ✓         fresh     oracle, stable_token
+ℹ liquidation_pool  CAMAO…FA3W   28abad54   ✓         fresh     cdp_vault, stable_token
+
+== 6/6 ctg smoke + ctg doctor
+ℹ Network: testnet (flag)
+✔ oracle.version
+✔ stable_token.symbol
+✔ cdp_vault.mcr_bps
+✔ liquidation_pool.total_shares
+✔ Smoke passed (4 reads)
+ℹ Caatinga Doctor
+
+ℹ ✓ Node.js 22.23.5
+ℹ ✓ Stellar CLI 23.3.0
+ℹ ✓ @stellar/stellar-sdk 17.4.0 (1 warning)
+ℹ   ! STELLAR_SDK_UNTESTED_VERSION: @stellar/stellar-sdk 17.4.0 is newer than the last-tested 16.0.1; binding output may differ.
+ℹ ✓ rustc 1.97.0 (2d8144b78 2026-07-07)
+ℹ ✓ wasm32v1-none target installed
+ℹ ✓ Project dependencies installed
+ℹ ✓ caatinga.config.ts found
+ℹ ✓ caatinga.artifacts.json found
+ℹ ✓ network testnet found
+ℹ ✓ source identity (skipped — no --source provided)
+
+ℹ Network: testnet (flag)
+
+ℹ Deploy coverage (testnet):
+ℹ ✓ oracle — CA4WOEVFHJ3OLIRTJMYKCR2GB4CERGME5ABJMUKBWSZ36SIDIDHNFKKA
+ℹ ✓ stable_token — CC74V6UWR42UI362J2FRSVX76O6NVZXEWSKJ5X4PMRK7MLBGASZGR4PB
+ℹ ✓ cdp_vault — CB4RXOOG22LQQV6RAELZDLX5KFM6JRRF62CXHJ5G255J245GCWKHX6TW
+ℹ ✓ liquidation_pool — CAMAOAJIWZJ5NI7L3AR6EPX5HHHQ6TQUL3HBWQCUPPCJ3NPF252HFA3W
+
+ℹ Bindings (testnet):
+ℹ ✓ oracle — bindings fresh
+ℹ ✓ stable_token — bindings fresh
+ℹ ✓ cdp_vault — bindings fresh
+ℹ ✓ liquidation_pool — bindings fresh
+
+ℹ Version matrix (minimum):
+ℹ   Stellar CLI: >= 23 (28 recommended)
+ℹ   @stellar/stellar-sdk: >= 13
+ℹ   soroban-sdk (from contract Cargo.toml):
+ℹ     oracle: (not found in contracts/oracle/Cargo.toml)
+ℹ     stable_token: (not found in contracts/stable_token/Cargo.toml)
+ℹ     cdp_vault: (not found in contracts/cdp_vault/Cargo.toml)
+ℹ     liquidation_pool: (not found in contracts/liquidation_pool/Cargo.toml)
+
+ℹ Status: ready
+ℹ Production checklist: docs/production-readiness.md
+ℹ Known networks: testnet, mainnet
+
+== clean deployment complete
