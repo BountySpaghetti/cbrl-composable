@@ -1,6 +1,6 @@
 # cBRL
 
-[![ci](https://github.com/zeemscript/cbrl-composable/actions/workflows/ci.yml/badge.svg)](https://github.com/zeemscript/cbrl-composable/actions/workflows/ci.yml)
+[![ci](https://github.com/BountySpaghetti/cbrl-composable/actions/workflows/ci.yml/badge.svg)](https://github.com/BountySpaghetti/cbrl-composable/actions/workflows/ci.yml)
 
 A small stablecoin protocol on Soroban, pegged to the Brazilian real. You
 lock XLM in a vault and borrow cBRL against it. If XLM falls and your
@@ -97,7 +97,7 @@ You need Node 22+, Rust with the `wasm32v1-none` target, and the
 Stellar CLI.
 
 ```bash
-git clone https://github.com/zeemscript/cbrl-composable && cd cbrl-composable
+git clone https://github.com/BountySpaghetti/cbrl-composable && cd cbrl-composable
 ```
 
 ```bash
