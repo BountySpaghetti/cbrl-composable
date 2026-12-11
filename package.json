@@ -13,7 +13,7 @@
     "demo": "./scripts/demo.sh"
   },
   "devDependencies": {
-    "@caatinga/cli": "3.14.0",
+    "@caatinga/cli": "3.14.2",
     "@caatinga/core": "3.14.0"
   },
   "dependencies": {
